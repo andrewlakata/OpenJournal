@@ -130,7 +130,7 @@ final class MarkdownUITextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
-        placeholder.text = "Write something here. Paste, or use the photo button to add photos and videos."
+        placeholder.text = "Write something here. Paste, or use the photo button to add photos, videos and audio."
         placeholder.font = MarkdownEditor.font
         placeholder.textColor = .placeholderText
         placeholder.numberOfLines = 0
@@ -225,17 +225,17 @@ final class MarkdownUITextView: UITextView {
         return NSRange(location: start, length: offset(from: word.start, to: word.end))
     }
 
-    // MARK: Pasting photos and videos
+    // MARK: Pasting photos, videos and audio
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), UIPasteboard.general.hasImages || Self.pastedMovies().count > 0 { return true }
+        if action == #selector(paste(_:)), UIPasteboard.general.hasImages || Self.pastedFiles().count > 0 { return true }
         return super.canPerformAction(action, withSender: sender)
     }
 
     override func paste(_ sender: Any?) {
         let pb = UIPasteboard.general
         if pb.hasStrings && !pb.hasImages { return super.paste(sender) }
-        var media: [DroppedMedia] = Self.pastedMovies()
+        var media: [DroppedMedia] = Self.pastedFiles()
         if media.isEmpty, let images = pb.images {
             media = images.compactMap { $0.jpegData(compressionQuality: 0.9) }.map { .data($0, ext: "jpg") }
         }
@@ -243,10 +243,10 @@ final class MarkdownUITextView: UITextView {
         onPasteMedia?(media)
     }
 
-    private static func pastedMovies() -> [DroppedMedia] {
+    private static func pastedFiles() -> [DroppedMedia] {
         UIPasteboard.general.items.compactMap { item in
             for (type, value) in item {
-                guard let ut = UTType(type), ut.conforms(to: .movie), let data = value as? Data else { continue }
+                guard let ut = UTType(type), !ut.conforms(to: .image), MediaTypes.isAddable(ut), let data = value as? Data else { continue }
                 return .data(data, ext: ut.preferredFilenameExtension ?? "mov")
             }
             return nil
@@ -254,7 +254,7 @@ final class MarkdownUITextView: UITextView {
     }
 }
 
-/// A photo or video to add to an entry: a file (Files, Photos) or pasted data.
+/// A photo, video or audio file to add to an entry: a file (Files, Photos) or pasted data.
 enum DroppedMedia {
     case file(URL)
     case data(Data, ext: String)

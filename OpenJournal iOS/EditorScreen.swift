@@ -83,7 +83,7 @@ struct EditorScreen: View {
             pickedItems = []
             Task { await addFromPhotos(items) }
         }
-        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.image, .movie],
+        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: MediaTypes.addable,
                       allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
             let names = importMedia(urls.map { .file($0) })
@@ -150,7 +150,7 @@ struct EditorScreen: View {
                     } primaryAction: {
                         openPhotosPicker()
                     }
-                    .accessibilityLabel("Add Photos or Videos")
+                    .accessibilityLabel("Add Photos, Videos or Audio")
                     divider
                     formatButton("list.bullet", "Bulleted List") { textController.toggleList(numbered: false) }
                     formatButton("list.number", "Numbered List") { textController.toggleList(numbered: true) }

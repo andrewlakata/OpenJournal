@@ -212,7 +212,7 @@ final class ImageTextView: NSTextView {
 
     // MARK: Placeholder
 
-    static let placeholder = "Write something here. Drop, paste, or ⇧⌘I to add photos and videos."
+    static let placeholder = "Write something here. Drop, paste, or ⇧⌘I to add photos, videos and audio."
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
@@ -336,7 +336,7 @@ final class ImageTextView: NSTextView {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        if hoveredMedia != nil { Self.zoomCursor.set() } else { super.cursorUpdate(with: event) }
+        if hoveredMedia != nil { mediaCursor.set() } else { super.cursorUpdate(with: event) }
     }
 
     /// Clicking a photo/video link opens it in Quick Look; ⌥-click edits the link.
@@ -384,10 +384,10 @@ final class ImageTextView: NSTextView {
 
     static func isMedia(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .image) || type.conforms(to: .movie)
+        return MediaTypes.isAddable(type)
     }
 
-    /// Returns true if the pasteboard held photos/videos and they were inserted.
+    /// Returns true if the pasteboard held photos, videos or audio and they were inserted.
     private func insertMedia(from pb: NSPasteboard, at range: NSRange) -> Bool {
         var media: [DroppedMedia] = []
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []

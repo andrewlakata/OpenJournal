@@ -102,6 +102,12 @@ final class MarkdownRenderer {
                     background: rgba(0,0,0,.55); color: #fff; font-size: 22px; line-height: 54px; text-align: center;
                     padding-left: 4px; box-sizing: border-box; pointer-events: none; }
     a.media:hover .play { background: rgba(0,0,0,.7); }
+    a.audio { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 360px; max-width: 100%;
+              margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: var(--chip); color: var(--fg);
+              font: 13px/1.4 -apple-system, "Helvetica Neue", sans-serif; text-decoration: none; cursor: pointer; }
+    a.audio svg { flex: none; width: 28px; height: 28px; color: var(--accent); }
+    a.audio span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    @media (hover: hover) { a.audio:hover { background: var(--rule); } }
     pre { background: var(--chip); padding: 10px 12px; border-radius: 6px; overflow-x: auto; }
     code { font: 13px ui-monospace, Menlo, monospace; }
     /* swift-markdown wraps every list item's text in <p>; keep it on the marker's line. */
@@ -128,7 +134,8 @@ nonisolated private struct ImageSourceRewriter: MarkupRewriter {
     let root: URL
 
     /// Local photos and videos become links that open in Quick Look. A video
-    /// (`![](clip.mov)`, as in Obsidian) shows as a still frame with a play badge.
+    /// (`![](clip.mov)`, as in Obsidian) shows as a still frame with a play badge,
+    /// and audio (`![](memo.m4a)`) as a play button with its name.
     /// Anything else (e.g. remote images, which the page's CSP blocks) is left as is.
     ///
     /// Pages show a smaller cached copy (`MediaCache`), loaded only as it nears the
@@ -138,6 +145,12 @@ nonisolated private struct ImageSourceRewriter: MarkupRewriter {
               let display = LocalFileSchemeHandler.url(for: file, root: root) else { return image }
         let esc = MarkdownRenderer.escape
         let link = esc(EntryLink.actionLink(.quicklook, for: file))
+        if MediaTypes.isAudio(file) {
+            // Nothing is read from the file, so one in the cloud isn't downloaded until it's played.
+            let name = image.plainText.isEmpty ? file.lastPathComponent : image.plainText
+            return InlineHTML("<a class=\"audio\" href=\"\(link)\" title=\"Play in Quick Look\">"
+                + Self.playIcon + "<span>\(esc(name))</span></a>")
+        }
         let isVideo = Self.isVideo(src)
         // Real size if known; else a 16:9 (video) or 4:3 (photo) box, so a photo that
         // isn't on this device yet still takes its place and only loads near the
@@ -154,6 +167,9 @@ nonisolated private struct ImageSourceRewriter: MarkupRewriter {
         let title = image.title.map { " title=\"\(esc($0))\"" } ?? ""
         return InlineHTML("<a class=\"media\" href=\"\(link)\">" + img + " alt=\"\(alt)\"\(title)></a>")
     }
+
+    private static let playIcon = #"<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/>"#
+        + #"<path d="M11 8.8v10.4a.6.6 0 0 0 .9.5l8.4-5.2a.6.6 0 0 0 0-1l-8.4-5.2a.6.6 0 0 0-.9.5Z" fill="white"/></svg>"#
 
     static func isVideo(_ src: String) -> Bool {
         let path = src.split(separator: "?").first.map(String.init) ?? src
@@ -173,7 +189,7 @@ nonisolated private struct ImageSourceRewriter: MarkupRewriter {
 }
 
 extension MarkdownRenderer {
-    /// Relative photo/video links in an entry (`![](IMG_1.jpg)`, `![](<a b.mov>)`),
+    /// Relative photo/video/audio links in an entry (`![](IMG_1.jpg)`, `![](<a b.mov>)`),
     /// as written in the Markdown. Remote, data: and absolute links are skipped.
     nonisolated static func localMediaSources(in markdown: String) -> [String] {
         var walker = LocalMediaCollector()

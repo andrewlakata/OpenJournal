@@ -146,7 +146,7 @@ struct FeedView: View {
         alert.alertStyle = .critical
         alert.messageText = "Permanently delete “\(e.displayTitle)”?"
         alert.informativeText = "This deletes the entry"
-            + (media == 0 ? "" : " and \(media) \(media == 1 ? "photo or video" : "photos and videos") only it uses")
+            + (media == 0 ? "" : " and \(media) \(media == 1 ? "media file" : "media files") only it uses")
             + " from the journal folder. This can’t be undone."
         alert.addButton(withTitle: "Cancel")                 // default (Return)
         let delete = alert.addButton(withTitle: "Delete")

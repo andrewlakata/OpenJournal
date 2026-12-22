@@ -210,7 +210,7 @@ struct EditorView: View {
             .menuIndicator(.visible)
             .fixedSize()
             .padding(.horizontal, 6)
-            .help("Add photos or videos (⇧⌘I)")
+            .help("Add photos, videos or audio (⇧⌘I)")
             barDivider
             FormatButton(systemImage: "list.bullet", help: "Bulleted list") { textController.toggleList(numbered: false) }
             FormatButton(systemImage: "list.number", help: "Numbered list") { textController.toggleList(numbered: true) }
@@ -233,16 +233,16 @@ struct EditorView: View {
         Divider().frame(height: 16).padding(.horizontal, 4)
     }
 
-    /// Picks photos/videos from Finder, copies them next to the entry and links
+    /// Picks photos, videos or audio from Finder, copies them next to the entry and links
     /// them at the cursor.
     private func chooseMediaFiles() {
         textController.rememberInsertionPoint()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image, .movie]
+        panel.allowedContentTypes = MediaTypes.addable
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "Add"
-        panel.message = "Choose photos or videos to add to this entry."
+        panel.message = "Choose photos, videos or audio to add to this entry."
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
         let names = importMedia(panel.urls.map { .file($0) })
         textController.insertMediaLinks(names)

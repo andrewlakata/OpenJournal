@@ -153,7 +153,7 @@ struct HTMLView: NSViewRepresentable {
 }
 
 /// Right-clicking an entry title in the feed shows Edit / Reveal in Finder;
-/// right-clicking a photo or video adds Reveal in Finder to WebKit's menu;
+/// right-clicking a photo, video or audio file adds Reveal in Finder to WebKit's menu;
 /// everywhere else keeps WebKit's standard menu (Copy, Look Up, …).
 final class EntryWebView: WKWebView {
     weak var coordinator: HTMLView.Coordinator?
@@ -174,6 +174,7 @@ final class EntryWebView: WKWebView {
         let js = "(function(){var e=document.elementFromPoint(\(p.x),\(y));if(!e)return null;"
             + "var a=e.closest('article header h2 a');if(a)return 'title:'+a.getAttribute('href');"
             + "var m=e.closest('img,video');if(m)return 'media:'+(m.currentSrc||m.getAttribute('src')||'');"
+            + "var s=e.closest('a.audio');if(s)return 'audio:'+s.getAttribute('href');"
             + "return null})()"
         evaluateJavaScript(js) { [weak self] result, _ in
             guard let self else { return }
@@ -187,6 +188,7 @@ final class EntryWebView: WKWebView {
                let file = LocalFileSchemeHandler.file(for: url, root: root) {
                 self.mediaFileForMenu = file     // added to WebKit's menu in willOpenMenu
             }
+            if hit.hasPrefix("audio:") { self.mediaFileForMenu = EntryLink.file(fromActionLink: String(hit.dropFirst(6))) }
             self.standardRightMouseDown(event)
         }
     }

@@ -1,9 +1,9 @@
 import AppKit
 import Quartz
 
-/// Photo and video links in the Markdown editor (`![](IMG_1234.jpg)`):
+/// Photo, video and audio links in the Markdown editor (`![](IMG_1234.jpg)`):
 /// hovering one highlights it, shows a zoom cursor and, after a moment, a small
-/// preview of the picture; clicking opens it in Quick Look.
+/// preview of the picture (audio has none); clicking opens it in Quick Look.
 extension ImageTextView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
 
     static let zoomCursor: NSCursor = {
@@ -14,6 +14,11 @@ extension ImageTextView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
         return NSCursor(image: image, hotSpot: NSPoint(x: 6, y: 6))
     }()
 
+    /// A zoom cursor over a photo or video link, a pointing hand over audio.
+    var mediaCursor: NSCursor {
+        hoveredMedia.map { MediaTypes.isAudio($0.file) } == true ? .pointingHand : Self.zoomCursor
+    }
+
     /// `![alt](src)` or `![alt](<src with spaces> "title")`; group 1 is the source.
     private static let mediaLink = try! NSRegularExpression(
         pattern: #"!\[[^\]\n]*\]\(\s*(<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\s*\)"#)
@@ -23,7 +28,7 @@ extension ImageTextView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     func updateMediaHover(at point: NSPoint) {
         let found = mediaLink(at: point)
         if found?.range == hoveredMedia?.range {
-            if found != nil { Self.zoomCursor.set() }
+            if found != nil { mediaCursor.set() }
             return
         }
         clearMediaHover()
@@ -32,7 +37,7 @@ extension ImageTextView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
         layoutManager.addTemporaryAttribute(.backgroundColor,
                                             value: NSColor.controlAccentColor.withAlphaComponent(0.15),
                                             forCharacterRange: found.range)
-        Self.zoomCursor.set()
+        mediaCursor.set()
         scheduleMediaPopover(for: found)
     }
 
@@ -87,6 +92,7 @@ extension ImageTextView: QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     /// After a short pause on the link, shows the picture (a video's first frame)
     /// in a small popover under it. Loading happens off the main thread.
     private func scheduleMediaPopover(for media: (range: NSRange, file: URL)) {
+        guard !MediaTypes.isAudio(media.file) else { return }
         mediaPopoverTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }

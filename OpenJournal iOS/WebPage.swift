@@ -140,7 +140,7 @@ final class QuickLookPresenter: NSObject, QLPreviewControllerDataSource {
     private func download(_ file: URL, thenShowAmong files: [URL]) {
         let coordinator = NSFileCoordinator()
         var cancelled = false
-        let alert = UIAlertController(title: "Downloading…", message: "This photo or video is only in the cloud.",
+        let alert = UIAlertController(title: "Downloading…", message: "This file is only in the cloud.",
                                       preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
             cancelled = true

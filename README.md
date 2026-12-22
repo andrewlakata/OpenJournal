@@ -8,7 +8,7 @@ Markdown file in a folder you choose, so your journal is readable without the ap
 ## How it works
 
 - **Your folder, your files.** Entries are `.md` files with YAML front matter, stored in
-  dated folders with their photos and videos beside them. Deleting the app loses nothing.
+  dated folders with their photos, videos and audio beside them. Deleting the app loses nothing.
 - **Shared by syncing the folder.** Put it in a shared iCloud Drive folder (or use
   Syncthing) and you both see each other's entries.
 - **Private.** No accounts, analytics or servers. The app never uploads anything. The Mac

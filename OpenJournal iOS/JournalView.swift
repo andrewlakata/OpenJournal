@@ -308,7 +308,7 @@ private struct EntryActionAlerts: ViewModifier {
         guard let e = actions.deleting else { return "" }
         let media = store.mediaOnlyUsedBy(e).count
         return "This deletes the entry"
-            + (media == 0 ? "" : " and \(media) \(media == 1 ? "photo or video" : "photos and videos") only it uses")
+            + (media == 0 ? "" : " and \(media) \(media == 1 ? "media file" : "media files") only it uses")
             + " from the journal folder. This can’t be undone."
     }
 }
