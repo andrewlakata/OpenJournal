@@ -3,9 +3,11 @@ import SwiftUI
 /// Used both as the Settings window and as the first-run screen.
 struct SettingsForm: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(AppUpdater.self) private var updater
 
     var body: some View {
         @Bindable var settings = settings
+        @Bindable var updater = updater
         Form {
             Section {
                 // A bordered field, like Latest shows, so it's clearly editable.
@@ -69,6 +71,15 @@ struct SettingsForm: View {
                         .foregroundStyle(.secondary)
                 }
                 Text("How many of the newest entries the Latest feed shows (1–1000). Search always looks through everything.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                LabeledContent("Version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")") {
+                    Button("Check for Updates…") { updater.check() }.disabled(!updater.canCheck)
+                }
+                Toggle("Check automatically once a day", isOn: $updater.checksAutomatically)
+                Text((updater.lastChecked.map { "Last checked \($0.formatted(date: .abbreviated, time: .shortened)). " } ?? "")
+                     + "Updates come from open-journal.app. Nothing from your journal is ever sent.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Sparkle: where updates are listed, and the public half of the key that
+	     signs them (the private half is in the login keychain, account "OpenJournal"). -->
+	<key>SUFeedURL</key>
+	<string>https://www.open-journal.app/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>fYRDX58+cQ0COecVJe8Z0vQkan7DtaQJ9QaBRGKDASg=</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<!-- Never send Sparkle's optional system profile. -->
+	<key>SUEnableSystemProfiling</key>
+	<false/>
+</dict>
+</plist>

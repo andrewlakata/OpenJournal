@@ -7,16 +7,25 @@
 # (Settings › Accounts); no password is stored here. Testers just unzip it and
 # drag OpenJournal into Applications: macOS opens it without the security prompt.
 #
-# Raise CURRENT_PROJECT_VERSION (the build number) before each release.
+# It then adds the version to the website folder for Sparkle: the zip in downloads/
+# and a signed entry in appcast.xml. Commit and push the website to release it.
+# Signing uses the "OpenJournal" Sparkle key in the login keychain.
 #
-# Usage: Scripts/package.sh
+# Raise the Mac target's CURRENT_PROJECT_VERSION (the build number) before each
+# release: Sparkle compares it to decide which version is newer.
+#
+# Usage: Scripts/package.sh        (SITE=/path/to/website to use another folder)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ARCHIVE=build/OpenJournal.xcarchive
 NOTARIZED=build/notarized
 DIST=build/dist
+SITE=${SITE:-"$HOME/Documents/GitHub/www-open-journal"}
+SITE_URL=https://www.open-journal.app
 mkdir -p build
+
+[ -f "$SITE/index.html" ] || { echo "Website folder not found: $SITE"; exit 1; }
 
 echo "› Archiving (Release, universal)…"
 xcodebuild archive \
@@ -27,6 +36,11 @@ xcodebuild archive \
   -archivePath "$ARCHIVE" \
   -allowProvisioningUpdates \
   > build/package-log.txt 2>&1 || { echo "Archive failed — see build/package-log.txt"; tail -20 build/package-log.txt; exit 1; }
+
+BUILD=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$ARCHIVE/Products/Applications/OpenJournal.app/Contents/Info.plist")
+if grep -qs "<sparkle:version>$BUILD</sparkle:version>" "$SITE/appcast.xml"; then
+  echo "Build $BUILD is already in the update feed. Raise the build number first."; exit 1
+fi
 
 echo "› Signing with Developer ID and uploading to Apple for notarization…"
 rm -rf build/export
@@ -67,4 +81,16 @@ rm -f "$ZIP"
 # ditto keeps the app bundle's metadata, signature and stapled ticket intact.
 ditto -c -k --keepParent "$APP" "$ZIP"
 
+echo "› Adding it to the update feed…"
+SPARKLE=$(find ~/Library/Developer/Xcode/DerivedData/OpenJournal-*/SourcePackages build/DD/SourcePackages \
+  -path '*Sparkle/bin/generate_appcast' 2>/dev/null | head -1)
+[ -n "$SPARKLE" ] || { echo "Sparkle's generate_appcast wasn't found; build the app in Xcode once."; exit 1; }
+mkdir -p "$SITE/downloads"
+cp "$ZIP" "$SITE/downloads/"
+"$SPARKLE" --account OpenJournal --maximum-deltas 0 --link "$SITE_URL" \
+  --download-url-prefix "$SITE_URL/downloads/" -o "$SITE/appcast.xml" "$SITE/downloads"
+grep -q "<sparkle:version>$BUILD</sparkle:version>" "$SITE/appcast.xml" && grep -q "sparkle:edSignature" "$SITE/appcast.xml" \
+  || { echo "The update feed doesn't list a signed build $BUILD."; exit 1; }
+
 echo "› Done: $ZIP ($(du -h "$ZIP" | cut -f1))"
+echo "  To release it, commit and push the website: $SITE"

@@ -4,6 +4,7 @@ import SwiftUI
     @State private var settings = AppSettings()
     @State private var store = FileStore()
     @State private var feed = FeedState()
+    @State private var updater = AppUpdater()
 
     var body: some Scene {
         // One window: the sidebar stays put and the detail area shows either the
@@ -29,10 +30,15 @@ import SwiftUI
                 }
         }
         .defaultSize(width: 1100, height: 760)
-        .commands { JournalCommands(settings: settings, store: store, feed: feed) }
+        .commands {
+            JournalCommands(settings: settings, store: store, feed: feed)
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.check() }.disabled(!updater.canCheck)
+            }
+        }
 
         Settings {
-            SettingsView().environment(settings)
+            SettingsView().environment(settings).environment(updater)
         }
     }
 }
