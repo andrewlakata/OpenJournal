@@ -1,20 +1,24 @@
 # OpenJournal
 
-A private journal for two people, for Mac. Every entry is a plain Markdown file in a
-folder you choose, so your journal is readable without the app.
+A free, private journal app for Mac. Keep a personal diary, write together with a partner,
+or document your family's life for decades. Every entry is a plain Markdown file in a folder
+you choose, so your journal stays readable without the app, in Obsidian or any Markdown editor.
 
 [Download for Mac](https://www.open-journal.app) (macOS 14 or later, Apple silicon and Intel)
 
-iOS coming soon, currently testing.
+The iPhone and iPad app is in testing and coming soon. An Obsidian plugin and a native Linux
+app are on the roadmap.
 
 ## How it works
 
 - **Your folder, your files.** Entries are `.md` files with YAML front matter, stored in
   dated folders with their photos, videos and audio beside them. Deleting the app loses nothing.
-- **Shared by syncing the folder.** Put it in a shared iCloud Drive folder (or use
-  Syncthing) and you both see each other's entries.
+- **Shared by syncing the folder.** Put it in iCloud Drive, Dropbox, Syncthing or on a
+  personal server, and everyone who has the folder can read and write in the same journal.
 - **Private.** No accounts, analytics or servers. The app never uploads anything. The Mac
   app's only network use is checking open-journal.app for updates.
+- **Made to last.** It opens on your newest entries and loads older years in the background,
+  so a journal that spans decades stays quick. Its cache lives outside the journal.
 
 ```
 Journal/
