@@ -1,9 +1,11 @@
 # OpenJournal
 
-A private journal for two people, for Mac, iPhone and iPad. Every entry is a plain
-Markdown file in a folder you choose, so your journal is readable without the app.
+A private journal for two people, for Mac. Every entry is a plain Markdown file in a
+folder you choose, so your journal is readable without the app.
 
 [Download for Mac](https://www.open-journal.app) (macOS 14 or later, Apple silicon and Intel)
+
+iOS coming soon, currently testing.
 
 ## How it works
 
@@ -45,7 +47,7 @@ bundle identifier.
 | --- | --- |
 | `Shared/` | Entries, front matter, file storage, Markdown rendering |
 | `OpenJournal Mac/` | Mac interface and updates |
-| `OpenJournal iOS/` | iPhone and iPad interface |
+| `OpenJournal iOS/` | iOS interface (in testing) |
 | `Scripts/` | Signing, notarizing and releasing the Mac app |
 
 ## License
