@@ -605,11 +605,20 @@ private struct SidebarSelectionStyle: NSViewRepresentable {
     }
 }
 
+/// Newer macOS versions make the selected sidebar row's name bold; this keeps
+/// every row the same weight (and leaves the counts alone).
+private struct SidebarLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label { configuration.title.fontWeight(.regular) } icon: { configuration.icon }
+    }
+}
+
 extension View {
     /// A selectable sidebar row. The selected row gets the same light rounded fill
     /// as the journal selector instead of the system highlight.
     func sidebarRow(_ item: SidebarItem, selection: SidebarItem?) -> some View {
-        tag(item)
+        labelStyle(SidebarLabelStyle())
+            .tag(item)
             .listRowBackground(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(.quaternary.opacity(selection == item ? 0.5 : 0))
