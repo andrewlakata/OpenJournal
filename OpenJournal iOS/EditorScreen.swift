@@ -1,0 +1,498 @@
+import SwiftUI
+import PhotosUI
+
+/// Edits one entry: title and tags (front matter), author · date, Draft /
+/// Published, then the Markdown body. The header scrolls with the text, and the
+/// formatting bar sits on top of the keyboard while the body is being edited.
+/// Autosaves a second after the last change, when leaving, and when the app
+/// goes to the background.
+struct EditorScreen: View {
+    let url: URL
+
+    @Environment(FileStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(FeedState.self) private var feed
+    @Environment(Navigator.self) private var nav
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var entry: Entry?
+    @State private var tagsText = ""
+    @State private var dirty = false
+    @State private var saveTask: Task<Void, Never>?
+    @State private var status = ""
+    @State private var textController = EditorTextController()
+    @State private var showPhotosPicker = false
+    @State private var pickedItems: [PhotosPickerItem] = []
+    @State private var showFilePicker = false
+    @State private var showDatePicker = false
+    @State private var draftCreated = Date.now
+    /// A new entry starts with the cursor in the title.
+    @State private var focusTitle = false
+    /// Set once the file has been moved (new date, archived or restored); this
+    /// screen is then replaced or closed and must not write to the old path.
+    @State private var relocated = false
+
+    var body: some View {
+        Group {
+            if let binding = Binding($entry) {
+                editor(binding)
+            } else {
+                ContentUnavailableView("Entry not found", systemImage: "doc.questionmark",
+                                       description: Text(url.lastPathComponent))
+            }
+        }
+        .background(Color(uiColor: .page))
+        .navigationTitle(entry?.displayTitle ?? "")
+        .navigationBarTitleDisplayMode(.inline)
+        .subtitle(status)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if entry?.isArchived == true {
+                    Button(action: restore) { Label("Restore", systemImage: "arrow.uturn.backward") }
+                } else {
+                    Button(action: archive) { Label("Archive", systemImage: "archivebox") }
+                }
+            }
+        }
+        .onAppear(perform: load)
+        .onDisappear(perform: left)
+        .onChange(of: scenePhase) { _, phase in if phase != .active { saveNow() } }
+        .onChange(of: store.entries.first { $0.url == url.standardizedFileURL }?.tags) { oldTags, newTags in
+            // Tags changed outside the editor (e.g. a rename from the sidebar).
+            // Adopt them unless the tags field was edited here meanwhile.
+            guard let newTags, let current = entry?.tags, current == oldTags, newTags != current else { return }
+            entry?.tags = newTags
+            tagsText = newTags.joined(separator: ", ")
+        }
+        .onChange(of: store.entries.first { $0.url == url.standardizedFileURL }?.author) { _, newAuthor in
+            guard let newAuthor, newAuthor != entry?.author else { return }
+            entry?.frontMatter.setString("author", newAuthor)
+        }
+        .onChange(of: store.entries.first { $0.url == url.standardizedFileURL }?.body) { _, diskBody in
+            // The file changed on disk (e.g. edited on the Mac) and there are no unsaved edits here: adopt it.
+            guard !dirty, let diskBody, diskBody != entry?.body,
+                  let fresh = store.entries.first(where: { $0.url == url.standardizedFileURL }) else { return }
+            entry = fresh
+            tagsText = fresh.tags.joined(separator: ", ")
+        }
+        .photosPicker(isPresented: $showPhotosPicker, selection: $pickedItems, maxSelectionCount: 0,
+                      selectionBehavior: .ordered, matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .current)
+        .onChange(of: pickedItems) { _, items in
+            guard !items.isEmpty else { return }
+            pickedItems = []
+            Task { await addFromPhotos(items) }
+        }
+        .fileImporter(isPresented: $showFilePicker, allowedContentTypes: [.image, .movie],
+                      allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            let names = importMedia(urls.map { .file($0) })
+            textController.insertMediaLinks(names)
+        }
+        .sheet(isPresented: $showDatePicker) { datePicker }
+    }
+
+    private func editor(_ entry: Binding<Entry>) -> some View {
+        let controller = textController
+        let header = EditorHeader(entry: entry, tagsText: $tagsText, focusTitle: focusTitle,
+                                  editDate: {
+                                      draftCreated = entry.wrappedValue.created
+                                      showDatePicker = true
+                                  },
+                                  startBody: { controller.textView?.becomeFirstResponder() },
+                                  resized: { controller.textView?.setNeedsLayout() })
+            .environment(store)
+            .environment(settings)
+        return MarkdownEditor(text: entry.body, controller: textController, importMedia: importMedia,
+                              header: AnyView(header), accessory: AnyView(formatBar))
+            .frame(maxWidth: 680)
+            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .page))
+            .onChange(of: entry.wrappedValue.title) { changed() }
+            .onChange(of: entry.wrappedValue.body) { changed() }
+            .onChange(of: entry.wrappedValue.status) { changed() }
+            .onChange(of: tagsText) {
+                let tags = TagField.tags(tagsText)
+                if tags != self.entry?.tags { self.entry?.tags = tags; changed() }
+            }
+    }
+
+    // MARK: Formatting bar
+
+    /// Heading size, inline formatting, link, photos, lists and quote; each edits
+    /// the Markdown text. Shown on top of the keyboard; scrolls sideways when it
+    /// doesn't fit, with the hide-keyboard button always in reach.
+    private var formatBar: some View {
+        HStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    Menu {
+                        Button("Body Text") { textController.setHeading(0) }
+                        Button("Heading 1") { textController.setHeading(1) }
+                        Button("Heading 2") { textController.setHeading(2) }
+                        Button("Heading 3") { textController.setHeading(3) }
+                    } label: {
+                        formatIcon("textformat.size")
+                    }
+                    .accessibilityLabel("Heading")
+                    divider
+                    formatButton("bold", "Bold") { textController.toggleWrap("**") }
+                    formatButton("italic", "Italic") { textController.toggleWrap("*") }
+                    formatButton("strikethrough", "Strikethrough") { textController.toggleWrap("~~") }
+                    formatButton("chevron.left.forwardslash.chevron.right", "Code") { textController.toggleWrap("`") }
+                    divider
+                    formatButton("link", "Link") { textController.toggleLink() }
+                    Menu {
+                        Button { openPhotosPicker() } label: { Label("From Photos…", systemImage: "photo.on.rectangle") }
+                        Button { openFilePicker() } label: { Label("From Files…", systemImage: "folder") }
+                    } label: {
+                        formatIcon("photo.badge.plus")
+                    } primaryAction: {
+                        openPhotosPicker()
+                    }
+                    .accessibilityLabel("Add Photos or Videos")
+                    divider
+                    formatButton("list.bullet", "Bulleted List") { textController.toggleList(numbered: false) }
+                    formatButton("list.number", "Numbered List") { textController.toggleList(numbered: true) }
+                    formatButton("text.quote", "Quote") { textController.toggleQuote() }
+                }
+                .padding(.horizontal, 6)
+            }
+            .frame(height: 44)
+            .background(.regularMaterial, in: Capsule())
+            Button(action: hideKeyboard) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .background(.regularMaterial, in: Circle())
+            .accessibilityLabel("Hide Keyboard")
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+    }
+
+    private func formatIcon(_ systemImage: String) -> some View {
+        Image(systemName: systemImage)
+            .frame(width: 40, height: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func formatButton(_ systemImage: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { formatIcon(systemImage) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+
+    private var divider: some View {
+        Divider().frame(height: 18).padding(.horizontal, 3)
+    }
+
+    // MARK: Created date
+
+    /// Change when the entry was created (date and time). Nothing is saved or
+    /// moved until Save.
+    private var datePicker: some View {
+        let current = entry?.created ?? .now
+        let movesDay = !Calendar.current.isDate(draftCreated, inSameDayAs: current)
+        return NavigationStack {
+            Form {
+                DatePicker("Date", selection: $draftCreated, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                DatePicker("Time", selection: $draftCreated, displayedComponents: .hourAndMinute)
+                Button("Now") { draftCreated = .now }
+                if movesDay {
+                    Text("Saving moves this entry and its photos to the \(draftCreated.formatted(date: .abbreviated, time: .omitted)) folder.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Date & Time")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { showDatePicker = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        showDatePicker = false
+                        saveCreated(draftCreated)
+                    }
+                    .disabled(draftCreated == current)
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    /// Applies a new created date, saves, and if the day changed moves the file
+    /// (and its photos) to the matching day folder, then reopens it there.
+    private func saveCreated(_ date: Date) {
+        guard entry != nil else { return }
+        entry?.frontMatter.setDate("created", date)
+        changed()
+        saveNow()
+        guard !dirty, let saved = entry, store.needsRelocation(saved) else { return }   // save failed or same day
+        do {
+            let newURL = try store.relocate(saved)
+            relocated = true
+            nav.entryMoved(from: saved.url, to: newURL)
+        } catch {
+            AlertCenter.show("Couldn't move the entry to its new date folder: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Loading / saving
+
+    private func load() {
+        guard entry == nil, let e = store.entry(at: url) else { return }
+        entry = e
+        tagsText = e.tags.joined(separator: ", ")
+        if feed.justCreated == url {
+            feed.justCreated = nil
+            focusTitle = true   // start typing the title
+        }
+    }
+
+    /// Edits made by the user (not by loading) mark the entry dirty.
+    private func changed() {
+        guard let entry, let onDisk = store.entries.first(where: { $0.url == entry.url }) ?? store.entry(at: url),
+              entry.body != onDisk.body || entry.frontMatter != onDisk.frontMatter else { return }
+        dirty = true
+        status = "Edited"
+        saveTask?.cancel()
+        saveTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            saveNow()
+        }
+    }
+
+    private func saveNow() {
+        saveTask?.cancel()
+        guard dirty, !relocated, let e = entry else { return }
+        do {
+            let saved = try store.save(e)
+            entry?.frontMatter = saved.frontMatter   // pick up the new `updated` stamp
+            dirty = false
+            status = "Saved \(Date.now.formatted(date: .omitted, time: .shortened))"
+        } catch {
+            status = "Save failed"
+            AlertCenter.show("Couldn't save \(e.url.lastPathComponent): \(error.localizedDescription)")
+        }
+    }
+
+    /// The editor was left: save, and if nothing was ever entered, ask whether to
+    /// archive it or keep it as a draft.
+    private func left() {
+        saveNow()
+        guard !relocated, let e = entry, e.isBlank, !e.isArchived else { return }
+        let nav = nav
+        DispatchQueue.main.async { nav.blankEntry = e }   // once the editor has gone
+    }
+
+    private func archive() {
+        saveNow()
+        guard !dirty, let e = entry else { return }   // save failed: leave it alone
+        do {
+            try store.archive(e)
+            relocated = true
+            nav.entryMoved(from: e.url, to: nil)
+        } catch {
+            AlertCenter.show("Couldn't archive: \(error.localizedDescription)")
+        }
+    }
+
+    private func restore() {
+        saveNow()
+        guard !dirty, let e = entry else { return }
+        do {
+            let newURL = try store.restore(e)
+            relocated = true
+            nav.entryMoved(from: e.url, to: newURL)
+        } catch {
+            AlertCenter.show("Couldn't restore: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Photos & videos
+
+    private func importMedia(_ media: [DroppedMedia]) -> [String] {
+        guard let dir = entry?.directory else { return [] }
+        var names: [String] = []
+        for item in media {
+            do {
+                switch item {
+                case .file(let src):
+                    // Files from the Files app need their own access while copying.
+                    let scoped = src.startAccessingSecurityScopedResource()
+                    defer { if scoped { src.stopAccessingSecurityScopedResource() } }
+                    names.append(try store.importImage(from: src, into: dir))
+                case .data(let data, let ext):
+                    names.append(try store.writeImage(data: data, ext: ext, into: dir))
+                }
+            } catch {
+                AlertCenter.show("Couldn't add \(item.displayName): \(error.localizedDescription)")
+            }
+        }
+        return names
+    }
+
+    private func openPhotosPicker() {
+        textController.rememberInsertionPoint()
+        showPhotosPicker = true
+    }
+
+    private func openFilePicker() {
+        textController.rememberInsertionPoint()
+        showFilePicker = true
+    }
+
+    private func addFromPhotos(_ items: [PhotosPickerItem]) async {
+        status = items.count == 1 ? "Adding 1 item from Photos…" : "Adding \(items.count) items from Photos…"
+        let (files, failures) = await PhotosImport.load(items)
+        let names = importMedia(files.map { .file($0) })
+        PhotosImport.cleanUp(files)
+        textController.insertMediaLinks(names)
+        status = failures == 0 ? "Added \(names.count) from Photos"
+                               : "Added \(names.count); \(failures) couldn't be exported from Photos"
+    }
+
+    private func hideKeyboard() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+}
+
+/// The part of the editor above the text: title, tags (with suggestions),
+/// author · date and Draft / Published. Lives inside the text view so it
+/// scrolls away with the page; fields grow instead of clipping.
+private struct EditorHeader: View {
+    @Binding var entry: Entry
+    @Binding var tagsText: String
+    let focusTitle: Bool
+    let editDate: () -> Void
+    /// Return in the tags field goes on to the text.
+    let startBody: () -> Void
+    /// The header's height changed (title wrapped, suggestions shown…).
+    let resized: () -> Void
+
+    @Environment(FileStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @FocusState private var focus: Field?
+    private enum Field { case title, tags }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                TextField("Title", text: $entry.title, axis: .vertical)
+                    .focused($focus, equals: .title)
+                    // Same as the posts' titles: 24 pt semibold, in the post font.
+                    .font(.system(size: 24, weight: .semibold, design: settings.postFont == .serif ? .serif : .default))
+                    .lineLimit(1...8)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .tags }
+                    .onChange(of: entry.title) { _, title in
+                        // A title is one line: Return moves on to the tags.
+                        guard title.contains("\n") else { return }
+                        entry.title = title.replacingOccurrences(of: "\n", with: "")
+                        focus = .tags
+                    }
+                    .padding(.vertical, 2)
+                TextField("Tags, comma separated", text: $tagsText, axis: .vertical)
+                    .focused($focus, equals: .tags)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .onSubmit(goToBody)
+                    .onChange(of: tagsText) { _, text in
+                        guard text.contains("\n") else { return }
+                        tagsText = text.replacingOccurrences(of: "\n", with: "")
+                        goToBody()
+                    }
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 28)
+                if focus == .tags, !suggestions.isEmpty {
+                    suggestionRow
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        byline
+                        Spacer(minLength: 0)
+                        statusPicker
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        byline
+                        statusPicker
+                    }
+                }
+                .font(.footnote)
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 21)   // lines up with the text below
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+            Divider()
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in resized() }
+        .onAppear {
+            guard focusTitle else { return }
+            DispatchQueue.main.async { focus = .title }
+        }
+    }
+
+    /// Hands the keyboard to the text. SwiftUI's focus is let go first, or it
+    /// takes the keyboard straight back for the tags field.
+    private func goToBody() {
+        focus = nil
+        DispatchQueue.main.async { startBody() }
+    }
+
+    private var byline: some View {
+        HStack(spacing: 4) {
+            Text(entry.author).foregroundStyle(.tertiary)
+            Text("·").foregroundStyle(.tertiary)
+            Button(action: editDate) {
+                Text(entry.created.formatted(date: .abbreviated, time: .shortened))
+                    .padding(.vertical, 6)   // a finger-sized target
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private var statusPicker: some View {
+        Picker("Status", selection: $entry.status) {
+            ForEach(EntryStatus.allCases, id: \.self) { Text($0.label).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private var suggestions: [String] {
+        TagField.suggestions(from: store.entries, excluding: entry.url, text: tagsText)
+    }
+
+    private var suggestionRow: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(suggestions, id: \.self) { tag in
+                    Button {
+                        tagsText = TagField.applying(tag, to: tagsText)
+                        focus = .tags
+                    } label: {
+                        Text("#" + tag)
+                            .font(.footnote.monospaced())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(.quaternary, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .foregroundStyle(.secondary)
+    }
+}
