@@ -92,5 +92,9 @@ cp "$ZIP" "$SITE/downloads/"
 grep -q "<sparkle:version>$BUILD</sparkle:version>" "$SITE/appcast.xml" && grep -q "sparkle:edSignature" "$SITE/appcast.xml" \
   || { echo "The update feed doesn't list a signed build $BUILD."; exit 1; }
 
+# Point the site's "Download for Mac" button at this version.
+sed -i '' "s|/downloads/OpenJournal-[^\"]*\.zip|/downloads/$(basename "$ZIP")|" "$SITE/index.html"
+grep -q "/downloads/$(basename "$ZIP")" "$SITE/index.html" || echo "  Note: no download link found in index.html to update."
+
 echo "› Done: $ZIP ($(du -h "$ZIP" | cut -f1))"
 echo "  To release it, commit and push the website: $SITE"
