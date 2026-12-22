@@ -102,5 +102,10 @@ grep -q "/downloads/$(basename "$ZIP")" "$SITE/index.html" || echo "  Note: no d
 sed -i '' "s|\(data-app-version[^>]*>\)v[^<]*<|\1v$VERSION<|" "$SITE/index.html"
 grep -q "data-app-version" "$SITE/index.html" || echo "  Note: no version label in index.html to update (the Beta pill is gone)."
 
+# Refresh the site's structured data (version and download) from the new appcast.xml.
+if [ -f "$SITE/scripts/structured-data.py" ]; then
+  python3 "$SITE/scripts/structured-data.py" | sed 's/^/  /'
+fi
+
 echo "› Done: $ZIP ($(du -h "$ZIP" | cut -f1))"
 echo "  To release it, commit and push the website: $SITE"
