@@ -8,7 +8,8 @@
 # drag OpenJournal into Applications: macOS opens it without the security prompt.
 #
 # It then adds the version to the website folder for Sparkle: the zip in downloads/
-# and a signed entry in appcast.xml. Commit and push the website to release it.
+# and a signed entry in appcast.xml, and points the Download button and the Beta
+# pill's version at it. Commit and push the website to release it.
 # Signing uses the "OpenJournal" Sparkle key in the login keychain.
 #
 # Raise the Mac target's CURRENT_PROJECT_VERSION (the build number) before each
@@ -95,6 +96,11 @@ grep -q "<sparkle:version>$BUILD</sparkle:version>" "$SITE/appcast.xml" && grep 
 # Point the site's "Download for Mac" button at this version.
 sed -i '' "s|/downloads/OpenJournal-[^\"]*\.zip|/downloads/$(basename "$ZIP")|" "$SITE/index.html"
 grep -q "/downloads/$(basename "$ZIP")" "$SITE/index.html" || echo "  Note: no download link found in index.html to update."
+
+# Show this version in the site's Beta pill (the element marked data-app-version).
+# Once the pill is removed at launch there is nothing to update, and this says so.
+sed -i '' "s|\(data-app-version[^>]*>\)v[^<]*<|\1v$VERSION<|" "$SITE/index.html"
+grep -q "data-app-version" "$SITE/index.html" || echo "  Note: no version label in index.html to update (the Beta pill is gone)."
 
 echo "› Done: $ZIP ($(du -h "$ZIP" | cut -f1))"
 echo "  To release it, commit and push the website: $SITE"
