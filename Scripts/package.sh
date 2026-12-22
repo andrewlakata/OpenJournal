@@ -79,8 +79,19 @@ spctl --assess --type execute "$APP" && echo "  Gatekeeper: accepted ($(spctl -a
 mkdir -p "$DIST"
 ZIP="$DIST/OpenJournal-$VERSION-$BUILD.zip"
 rm -f "$ZIP"
-# ditto keeps the app bundle's metadata, signature and stapled ticket intact.
-ditto -c -k --keepParent "$APP" "$ZIP"
+# Leave extended attributes out: ditto would store them as "._" files, which unzip
+# tools other than macOS's own leave inside the app. That breaks its signature, and
+# macOS then refuses to open it. The signature and stapled ticket are ordinary files.
+ditto -c -k --norsrc --noextattr --noqtn --keepParent "$APP" "$ZIP"
+
+# Check the app still passes when unpacked with plain unzip.
+UNZIPPED=$(mktemp -d)
+unzip -q "$ZIP" -d "$UNZIPPED"
+codesign --verify --deep --strict "$UNZIPPED/OpenJournal.app" \
+  && spctl --assess --type execute "$UNZIPPED/OpenJournal.app" \
+  || { echo "The app in the zip doesn't pass Gatekeeper after unzip."; exit 1; }
+echo "  zip: passes Gatekeeper after unzip"
+rm -rf "$UNZIPPED"
 
 echo "› Adding it to the update feed…"
 SPARKLE=$(find ~/Library/Developer/Xcode/DerivedData/OpenJournal-*/SourcePackages build/DD/SourcePackages \
