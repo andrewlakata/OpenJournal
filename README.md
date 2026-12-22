@@ -48,8 +48,6 @@ bundle identifier.
 | `OpenJournal iOS/` | iPhone and iPad interface |
 | `Scripts/` | Signing, notarizing and releasing the Mac app |
 
-`CLAUDE.md` describes the design in more detail.
-
 ## Licence
 
 [MIT](LICENSE). Uses [swift-markdown](https://github.com/apple/swift-markdown) and
