@@ -48,7 +48,15 @@ bundle identifier.
 | `OpenJournal iOS/` | iPhone and iPad interface |
 | `Scripts/` | Signing, notarizing and releasing the Mac app |
 
-## Licence
+## License
 
-[MIT](LICENSE). Uses [swift-markdown](https://github.com/apple/swift-markdown) and
+The code is released under the [MIT License](LICENSE). It uses
+[swift-markdown](https://github.com/apple/swift-markdown) and
 [Sparkle](https://github.com/sparkle-project/Sparkle).
+
+### Name and identity
+
+The OpenJournal name, app icon and visual identity are not included in the MIT License.
+You're welcome to use, change and share the code, but if you publish your own version,
+give it a different name and icon, and don't suggest that it's made or endorsed by
+OpenJournal. You can still say that your project is based on OpenJournal.
