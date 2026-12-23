@@ -134,7 +134,7 @@
         "IPHONEOS_DEPLOYMENT_TARGET": "17.0",
         "LD_RUNPATH_SEARCH_PATHS": "@executable_path/Frameworks",
         "MARKETING_VERSION": "0.1.7",
-        "PRODUCT_BUNDLE_IDENTIFIER": "com.openjournal.openjournal",
+        "PRODUCT_BUNDLE_IDENTIFIER": "app.open-journal.openjournal",
         "PRODUCT_NAME": "OpenJournal",
         "SDKROOT": "iphoneos",
         "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
