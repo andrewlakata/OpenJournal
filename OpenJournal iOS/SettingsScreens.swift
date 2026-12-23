@@ -69,7 +69,7 @@ struct WelcomeView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .page))
+        .pageBackground()
         .sheet(isPresented: $showSettings) { SettingsScreen() }
         .errorAlert()
     }
@@ -220,6 +220,12 @@ extension View {
     /// The Files folder picker for choosing a journal folder.
     func folderPicker(isPresented: Binding<Bool>, onPicked: @escaping () -> Void = {}) -> some View {
         modifier(FolderPickerModifier(isPresented: isPresented, onPicked: onPicked))
+    }
+
+    /// The page colour, all the way to the edges of the screen and behind the keyboard
+    /// and its formatting bar (a plain `background` stops above them, leaving black).
+    func pageBackground() -> some View {
+        background { Color(uiColor: .page).ignoresSafeArea() }
     }
 
     /// Shows `AlertCenter` messages.

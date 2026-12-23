@@ -18,10 +18,12 @@ final class EditorTextController {
         pendingRange = MarkdownFormatting.insertionPoint(in: text, selection: selection, afterCurrentLine: true)
     }
 
+    func forgetInsertionPoint() { pendingRange = nil }
+
     func insertMediaLinks(_ names: [String]) {
+        defer { pendingRange = nil }
         guard !names.isEmpty else { return }
         let range = pendingRange ?? selection
-        pendingRange = nil
         apply(MarkdownFormatting.mediaLinks(names, in: text, at: range))
     }
 
@@ -54,8 +56,8 @@ final class EditorTextController {
 struct MarkdownEditor: UIViewRepresentable {
     @Binding var text: String
     let controller: EditorTextController
-    /// Copies pasted media into the entry's folder; returns the new file names.
-    let importMedia: ([DroppedMedia]) -> [String]
+    /// Copies pasted media into the entry's folder and links it at the cursor.
+    let addMedia: ([DroppedMedia]) -> Void
     let header: AnyView
     let accessory: AnyView
 
@@ -84,8 +86,8 @@ struct MarkdownEditor: UIViewRepresentable {
         tv.typingAttributes = Self.baseAttributes
         tv.onPasteMedia = { [weak coordinator = context.coordinator] media in
             guard let coordinator else { return }
-            let names = coordinator.parent.importMedia(media)
-            coordinator.parent.controller.insertMediaLinks(names)
+            coordinator.parent.controller.forgetInsertionPoint()   // from a picker that was cancelled
+            coordinator.parent.addMedia(media)
         }
         tv.setMarkdown(text)
         controller.textView = tv
@@ -130,7 +132,7 @@ final class MarkdownUITextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
-        placeholder.text = "Write something here. Paste, or use the photo button to add photos, videos and audio."
+        placeholder.text = "Write something here. Paste, or use the photo and file buttons to add photos, videos and audio."
         placeholder.font = MarkdownEditor.font
         placeholder.textColor = .placeholderText
         placeholder.numberOfLines = 0
@@ -160,6 +162,9 @@ final class MarkdownUITextView: UITextView {
         }
         let host = UIHostingController(rootView: view)
         host.view.backgroundColor = .clear
+        // No room for the home indicator: the bar sits on the keyboard, and would
+        // otherwise ride too high (over the text) each time the keyboard comes back.
+        host.safeAreaRegions = []
         let bar = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 52))
         bar.autoresizingMask = .flexibleWidth
         host.view.frame = bar.bounds

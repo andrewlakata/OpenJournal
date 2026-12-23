@@ -74,7 +74,7 @@ struct FeedScreen: View {
                 onDelete: { actions.confirmDelete($0) },
                 onTag: { feed.selection = .tag($0) },
                 onLoaded: { pageShown = true })
-            .background(Color(uiColor: .page))
+            .pageBackground()
             .ignoresSafeArea(edges: .bottom)
             .overlay {
                 if loading { LoadingJournalView(pending: store.pendingDownloads) }
@@ -150,7 +150,7 @@ struct LoadingJournalView: View {
         .frame(maxWidth: 320)
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .page))
+        .pageBackground()
         .transition(.opacity)
     }
 }
@@ -183,7 +183,7 @@ struct PostScreen: View {
                     feed.selection = .tag(tag)
                     nav.path = []
                 })
-            .background(Color(uiColor: .page))
+            .pageBackground()
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(entry?.displayTitle ?? "Entry")
             .navigationBarTitleDisplayMode(.inline)

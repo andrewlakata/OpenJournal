@@ -24,6 +24,8 @@ struct EditorScreen: View {
     @State private var showPhotosPicker = false
     @State private var pickedItems: [PhotosPickerItem] = []
     @State private var showFilePicker = false
+    /// Very large files waiting for an answer before they're added.
+    @State private var largeFiles: LargeFilesQuestion?
     @State private var showDatePicker = false
     @State private var draftCreated = Date.now
     /// A new entry starts with the cursor in the title.
@@ -41,7 +43,7 @@ struct EditorScreen: View {
                                        description: Text(url.lastPathComponent))
             }
         }
-        .background(Color(uiColor: .page))
+        .pageBackground()
         .navigationTitle(entry?.displayTitle ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .subtitle(status)
@@ -86,8 +88,15 @@ struct EditorScreen: View {
         .fileImporter(isPresented: $showFilePicker, allowedContentTypes: MediaTypes.addable,
                       allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
-            let names = importMedia(urls.map { .file($0) })
-            textController.insertMediaLinks(names)
+            Task { await addMedia(urls.map { .file($0) }) }
+        }
+        // Only the buttons answer: closing the alert may be reported before the button is.
+        .alert(largeFiles?.files.title ?? "", isPresented: Binding(get: { largeFiles != nil }, set: { _ in }),
+               presenting: largeFiles) { question in
+            Button(question.files.declineLabel, role: .cancel) { answerLargeFiles(false) }
+            Button("Add") { answerLargeFiles(true) }
+        } message: { question in
+            Text(question.files.message)
         }
         .sheet(isPresented: $showDatePicker) { datePicker }
     }
@@ -103,11 +112,12 @@ struct EditorScreen: View {
                                   resized: { controller.textView?.setNeedsLayout() })
             .environment(store)
             .environment(settings)
-        return MarkdownEditor(text: entry.body, controller: textController, importMedia: importMedia,
+        return MarkdownEditor(text: entry.body, controller: textController,
+                              addMedia: { media in Task { await addMedia(media) } },
                               header: AnyView(header), accessory: AnyView(formatBar))
             .frame(maxWidth: 680)
             .frame(maxWidth: .infinity)
-            .background(Color(uiColor: .page))
+            .pageBackground()
             .onChange(of: entry.wrappedValue.title) { changed() }
             .onChange(of: entry.wrappedValue.body) { changed() }
             .onChange(of: entry.wrappedValue.status) { changed() }
@@ -142,15 +152,8 @@ struct EditorScreen: View {
                     formatButton("chevron.left.forwardslash.chevron.right", "Code") { textController.toggleWrap("`") }
                     divider
                     formatButton("link", "Link") { textController.toggleLink() }
-                    Menu {
-                        Button { openPhotosPicker() } label: { Label("From Photos…", systemImage: "photo.on.rectangle") }
-                        Button { openFilePicker() } label: { Label("From Files…", systemImage: "folder") }
-                    } label: {
-                        formatIcon("photo.badge.plus")
-                    } primaryAction: {
-                        openPhotosPicker()
-                    }
-                    .accessibilityLabel("Add Photos, Videos or Audio")
+                    formatButton("photo.badge.plus", "Add from Photos", action: openPhotosPicker)
+                    formatButton("doc.badge.plus", "Add Photo, Video or Audio Files", action: openFilePicker)
                     divider
                     formatButton("list.bullet", "Bulleted List") { textController.toggleList(numbered: false) }
                     formatButton("list.number", "Numbered List") { textController.toggleList(numbered: true) }
@@ -174,9 +177,10 @@ struct EditorScreen: View {
         .padding(.vertical, 4)
     }
 
+    /// Narrow enough that the photo and file buttons both show on the smallest iPhones.
     private func formatIcon(_ systemImage: String) -> some View {
         Image(systemName: systemImage)
-            .frame(width: 40, height: 44)
+            .frame(width: 36, height: 44)
             .contentShape(Rectangle())
     }
 
@@ -187,7 +191,7 @@ struct EditorScreen: View {
     }
 
     private var divider: some View {
-        Divider().frame(height: 18).padding(.horizontal, 3)
+        Divider().frame(height: 18).padding(.horizontal, 2)
     }
 
     // MARK: Created date
@@ -284,6 +288,7 @@ struct EditorScreen: View {
     /// The editor was left: save, and if nothing was ever entered, ask whether to
     /// archive it or keep it as a draft.
     private func left() {
+        answerLargeFiles(false)
         saveNow()
         guard !relocated, let e = entry, e.isBlank, !e.isArchived else { return }
         let nav = nav
@@ -315,6 +320,28 @@ struct EditorScreen: View {
     }
 
     // MARK: Photos & videos
+
+    /// Copies media next to the entry, asking first about very large files, and
+    /// links it at the cursor. Returns how many were added.
+    @discardableResult
+    private func addMedia(_ media: [DroppedMedia]) async -> Int {
+        guard let dir = entry?.directory else { return 0 }
+        var media = media
+        if let large = LargeFiles(in: media, addingTo: dir) {
+            let add = await withCheckedContinuation { largeFiles = LargeFilesQuestion(files: large, answer: $0) }
+            if !add { media = large.others }
+        }
+        let names = importMedia(media)
+        textController.insertMediaLinks(names)
+        return names.count
+    }
+
+    /// Also called with "no" when the editor is left; does nothing if there's no question.
+    private func answerLargeFiles(_ add: Bool) {
+        guard let question = largeFiles else { return }
+        largeFiles = nil
+        question.answer.resume(returning: add)
+    }
 
     private func importMedia(_ media: [DroppedMedia]) -> [String] {
         guard let dir = entry?.directory else { return [] }
@@ -350,16 +377,22 @@ struct EditorScreen: View {
     private func addFromPhotos(_ items: [PhotosPickerItem]) async {
         status = items.count == 1 ? "Adding 1 item from Photos…" : "Adding \(items.count) items from Photos…"
         let (files, failures) = await PhotosImport.load(items)
-        let names = importMedia(files.map { .file($0) })
+        let added = await addMedia(files.map { .file($0) })
         PhotosImport.cleanUp(files)
-        textController.insertMediaLinks(names)
-        status = failures == 0 ? "Added \(names.count) from Photos"
-                               : "Added \(names.count); \(failures) couldn't be exported from Photos"
+        status = added == 0 && failures == 0 ? "Nothing added"
+            : failures == 0 ? "Added \(added) from Photos"
+                            : "Added \(added); \(failures) couldn't be exported from Photos"
     }
 
     private func hideKeyboard() {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
+}
+
+/// The question about very large files, and who is waiting for the answer.
+private struct LargeFilesQuestion {
+    let files: LargeFiles
+    let answer: CheckedContinuation<Bool, Never>
 }
 
 /// The part of the editor above the text: title, tags (with suggestions),

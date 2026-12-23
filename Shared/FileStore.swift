@@ -29,6 +29,9 @@ final class FileStore {
     @ObservationIgnored private var reloadTask: Task<Void, Never>?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     @ObservationIgnored private var rescanWanted = false
+    /// Entries saved since the running scan began. The scan may have read their
+    /// files before the save, so these copies win over the ones it found.
+    @ObservationIgnored private var savedDuringScan: [URL: Entry] = [:]
 
     // MARK: Root
 
@@ -70,13 +73,14 @@ final class FileStore {
     func reload() {
         guard let root else { return }
         if scanTask != nil { rescanWanted = true; return }
+        savedDuringScan = [:]
         let author = authorName
         let progressive = !isLoaded
         let presenter = watcher?.filePresenter
         let legacyPrefix = root.appending(path: Self.legacyFolder).standardizedFileURL.path + "/"
         let publish: @MainActor (ScanResult) -> Void = { [weak self] result in
             guard let self, root == self.root else { return }
-            self.entries = result.entries
+            self.entries = self.keepingSaves(in: result.entries)
             if let pending = result.pending { self.pendingDownloads = pending }
             self.isLoaded = true
             self.isFullyLoaded = result.done
@@ -93,6 +97,15 @@ final class FileStore {
                 self.reload()
             }
         }
+    }
+
+    /// A scan's entries, with those saved while it ran put back as saved. Without
+    /// this, an open editor would take the older text back from a slow scan, and
+    /// the next edit would save that over what was written.
+    private func keepingSaves(in scanned: [Entry]) -> [Entry] {
+        guard !savedDuringScan.isEmpty else { return scanned }
+        return scanned.map { savedDuringScan[$0.url] ?? $0 }
+            .sorted { $0.created > $1.created }   // `created` may have been edited
     }
 
     nonisolated struct ScanResult: Sendable {
@@ -654,6 +667,7 @@ final class FileStore {
         e.frontMatter.setDate("updated", .now)
         if e.storedStatus == nil { e.status = e.status }   // older entries: write it down
         try e.frontMatter.serialize(body: e.body).write(to: e.url, atomically: true, encoding: .utf8)
+        if scanTask != nil { savedDuringScan[e.url.standardizedFileURL] = e }
         if let i = entries.firstIndex(where: { $0.url == e.url }) {
             entries[i] = e
             entries.sort { $0.created > $1.created }   // `created` may have been edited
