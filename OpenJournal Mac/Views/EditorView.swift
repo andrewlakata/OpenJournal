@@ -197,20 +197,9 @@ struct EditorView: View {
             barDivider
             FormatButton(systemImage: "link", help: "Link (⌘K)") { textController.toggleLink() }
                 .keyboardShortcut("k", modifiers: .command)
-            // Click: Photos library. The arrow also offers files from Finder.
-            Menu {
-                Button("From Photos…") { openPhotosPicker() }
-                Button("From Files…") { chooseMediaFiles() }
-            } label: {
-                Image(systemName: "photo.badge.plus")
-            } primaryAction: {
-                openPhotosPicker()
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.visible)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .help("Add photos, videos or audio (⇧⌘I)")
+            FormatButton(systemImage: "photo.badge.plus", help: "Add from Photos (⇧⌘I)", action: openPhotosPicker)
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+            FormatButton(systemImage: "doc.badge.plus", help: "Add photo, video or audio files", action: chooseMediaFiles)
             barDivider
             FormatButton(systemImage: "list.bullet", help: "Bulleted list") { textController.toggleList(numbered: false) }
             FormatButton(systemImage: "list.number", help: "Numbered list") { textController.toggleList(numbered: true) }
@@ -219,14 +208,6 @@ struct EditorView: View {
         }
         .padding(4)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        .background {
-            // ⇧⌘I for the media button (a menu can't carry a shortcut itself).
-            Button("Add Photos or Videos", action: openPhotosPicker)
-                .keyboardShortcut("i", modifiers: [.command, .shift])
-                .opacity(0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
     }
 
     private var barDivider: some View {
@@ -436,8 +417,11 @@ struct EditorView: View {
 
     // MARK: Photos & videos
 
+    /// Copies media next to the entry, asking first about very large files, and
+    /// returns the filenames to link.
     private func importMedia(_ media: [DroppedMedia]) -> [String] {
         guard let dir = entry?.directory else { return [] }
+        let media = LargeFiles.confirm(media, addingTo: dir)
         var names: [String] = []
         for item in media {
             do {
@@ -465,7 +449,8 @@ struct EditorView: View {
         let names = importMedia(files.map { .file($0) })
         PhotosImport.cleanUp(files)
         textController.insertMediaLinks(names)
-        status = failures == 0 ? "Added \(names.count) from Photos"
+        status = names.isEmpty && failures == 0 ? "Nothing added"
+            : failures == 0 ? "Added \(names.count) from Photos"
                                : "Added \(names.count); \(failures) couldn't be exported from Photos"
     }
 }

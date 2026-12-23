@@ -387,7 +387,8 @@ final class ImageTextView: NSTextView {
         return MediaTypes.isAddable(type)
     }
 
-    /// Returns true if the pasteboard held photos, videos or audio and they were inserted.
+    /// Inserts any photos, videos or audio on the pasteboard. Returns true if it held some,
+    /// even if none were added (a large file was declined), so their paths aren't pasted as text.
     private func insertMedia(from pb: NSPasteboard, at range: NSRange) -> Bool {
         var media: [DroppedMedia] = []
         let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
@@ -402,8 +403,9 @@ final class ImageTextView: NSTextView {
                 media.append(.data(png, ext: "png"))
             }
         }
-        guard !media.isEmpty, let names = onMedia?(media), !names.isEmpty else { return false }
-        insertMediaLinks(names, at: range)
+        guard !media.isEmpty, let onMedia else { return false }
+        let names = onMedia(media)
+        if !names.isEmpty { insertMediaLinks(names, at: range) }
         return true
     }
 
