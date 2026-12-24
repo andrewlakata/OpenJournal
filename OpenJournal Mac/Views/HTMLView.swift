@@ -2,9 +2,9 @@ import SwiftUI
 import WebKit
 import Quartz
 
-/// A WKWebView showing a full HTML page. `oj-action://edit|archive|restore|quicklook?path=…`
-/// links call `onEdit` / `onArchive` / `onRestore` or open Quick Look; http(s) links open in the default browser; everything
-/// else is blocked.
+/// A WKWebView showing a full HTML page. `oj-action://open|edit|quicklook?path=…`
+/// links call `onOpen` / `onEdit` or open Quick Look; http(s) links open in the default
+/// browser; everything else is blocked.
 struct HTMLView: NSViewRepresentable {
     var html: String
     var root: URL?
@@ -15,9 +15,6 @@ struct HTMLView: NSViewRepresentable {
     /// Whether an entry may be edited; the right-click menu leaves Edit out if not.
     var canEdit: (URL) -> Bool = { _ in true }
     var onOpen: ((URL) -> Void)? = nil
-    var onArchive: ((URL) -> Void)? = nil
-    var onRestore: ((URL) -> Void)? = nil
-    var onDelete: ((URL) -> Void)? = nil
     var onTag: ((String) -> Void)? = nil
     /// Where to scroll on the first load (e.g. returning to the feed).
     var initialScrollY: Double = 0
@@ -34,6 +31,7 @@ struct HTMLView: NSViewRepresentable {
         let view = EntryWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.coordinator = context.coordinator
+        context.coordinator.watch(view)
         view.setValue(false, forKey: "drawsBackground")
         return view
     }
@@ -43,9 +41,6 @@ struct HTMLView: NSViewRepresentable {
         c.onEdit = onEdit
         c.canEdit = canEdit
         c.onOpen = onOpen
-        c.onArchive = onArchive
-        c.onRestore = onRestore
-        c.onDelete = onDelete
         c.onTag = onTag
         c.onLeave = onLeave
         c.files.root = root
@@ -60,7 +55,10 @@ struct HTMLView: NSViewRepresentable {
         let keepScroll = scrollKey == c.lastScrollKey
         c.lastHTML = html
         c.lastScrollKey = scrollKey
-        if keepScroll {
+        if !keepScroll { c.leftAtY = 0 }
+        if c.pageLost {
+            c.redraw()
+        } else if keepScroll {
             // JS is disabled for page content but still available to the app.
             view.evaluateJavaScript("window.scrollY") { y, _ in
                 c.pendingScrollY = (y as? Double) ?? 0
@@ -82,14 +80,61 @@ struct HTMLView: NSViewRepresentable {
         var onEdit: ((URL) -> Void)?
         var canEdit: (URL) -> Bool = { _ in true }
         var onOpen: ((URL) -> Void)?
-        var onArchive: ((URL) -> Void)?
-        var onRestore: ((URL) -> Void)?
-        var onDelete: ((URL) -> Void)?
         var onTag: ((String) -> Void)?
         var lastHTML: String?
         var lastScrollKey: AnyHashable?
         var pendingScrollY: Double = 0
         var onLeave: ((Double) -> Void)?
+
+        // MARK: Pages macOS has dropped
+
+        private weak var view: WKWebView?
+        /// The page was lost and has yet to be drawn again.
+        fileprivate private(set) var pageLost = false
+        private var lastRedraw = Date.distantPast
+        /// Where the page was scrolled to when the app was left (WebKit forgets).
+        fileprivate var leftAtY: Double = 0
+
+        func watch(_ view: WKWebView) {
+            self.view = view
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(appLeft),
+                               name: NSApplication.willResignActiveNotification, object: nil)
+            center.addObserver(self, selector: #selector(appReturned),
+                               name: NSApplication.didBecomeActiveNotification, object: nil)
+        }
+
+        /// The process that draws the page can be ended to free memory. WebKit can't
+        /// reload a page made from a string, so it would stay blank: draw it again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            pageLost = true
+            // Lost while in use, not while away: that place is out of date.
+            if NSApp.isActive { leftAtY = 0 }
+            // Lost again straight away: wait for the next return rather than loop.
+            guard Date().timeIntervalSince(lastRedraw) > 5 else { return }
+            redraw()
+        }
+
+        @objc private func appLeft() {
+            guard !pageLost else { return }
+            view?.evaluateJavaScript("window.scrollY") { [weak self] y, _ in
+                if let y = y as? Double { self?.leftAtY = y }
+            }
+        }
+
+        @objc private func appReturned() {
+            if pageLost { redraw() }
+        }
+
+        fileprivate func redraw() {
+            guard let view, let lastHTML else { return }
+            pageLost = false
+            lastRedraw = Date()
+            pendingScrollY = leftAtY
+            view.loadHTMLString(lastHTML, baseURL: nil)
+        }
+
+        // MARK: Loading
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard pendingScrollY > 0 else { return }
@@ -136,9 +181,6 @@ struct HTMLView: NSViewRepresentable {
                 switch EntryLink.Action(rawValue: url.host ?? "") {
                 case .edit: onEdit?(file)
                 case .open: onOpen?(file)
-                case .archive: onArchive?(file)
-                case .restore: onRestore?(file)
-                case .delete: onDelete?(file)
                 case .quicklook: (webView as? EntryWebView)?.quickLook(file, page: lastHTML ?? "")
                 case nil: break
                 }

@@ -66,7 +66,6 @@ struct FeedView: View {
                  onEdit: { if canEdit($0) { feed.editing = $0 } },
                  canEdit: canEdit,
                  onOpen: { feed.reading = $0 },
-                 onArchive: archiveFromFeed, onRestore: restoreFromFeed, onDelete: deleteFromFeed,
                  onTag: { tag in
                      feed.selection = .tag(tag)
                      feed.showFeed()
@@ -76,7 +75,8 @@ struct FeedView: View {
 
     // MARK: Reading a single post
 
-    /// One post, rendered and centred like the feed, with Back and Edit.
+    /// One post, rendered and centred like the feed. Its actions are in the toolbar:
+    /// Back, Edit, and Archive on a draft or Restore and Delete on an archived entry.
     private func postView(_ url: URL) -> some View {
         let entry = store.entries.first { $0.url == url.standardizedFileURL } ?? store.entry(at: url)
         let html: String
@@ -111,12 +111,29 @@ struct FeedView: View {
                         .disabled(entry == nil)
                     }
                 }
+                if let entry, entry.isArchived {
+                    ToolbarItemGroup {
+                        Button { restore(url) } label: {
+                            Label("Restore", systemImage: "arrow.uturn.backward")
+                        }
+                        .help("Move back from the Archive to its date folder")
+                        Button { deletePermanently(url) } label: {
+                            Label("Delete Permanently", systemImage: "trash")
+                        }
+                        .help("Delete permanently")
+                    }
+                } else if let entry, entry.isDraft {
+                    ToolbarItem {
+                        Button { archive(url) } label: { Label("Archive", systemImage: "archivebox") }
+                            .help("Move this entry and its photos to the Archive (you can restore it later)")
+                    }
+                }
             }
     }
 
-    /// The archive icon in the feed (offered on drafts): moves the entry and its
-    /// photos to `Archive/`. Reversible with Restore.
-    private func archiveFromFeed(_ url: URL) {
+    /// Moves a draft and its photos to `Archive/`, then shows the feed again.
+    /// Reversible with Restore.
+    private func archive(_ url: URL) {
         guard let e = store.entry(at: url) else { return }
         do {
             try store.archive(e)
@@ -126,8 +143,8 @@ struct FeedView: View {
         }
     }
 
-    /// The restore icon on archived entries: moves them back to their date folder.
-    private func restoreFromFeed(_ url: URL) {
+    /// Moves an archived entry back to its date folder and keeps showing it.
+    private func restore(_ url: URL) {
         guard let e = store.entry(at: url) else { return }
         do {
             let newURL = try store.restore(e)
@@ -137,9 +154,9 @@ struct FeedView: View {
         }
     }
 
-    /// The trash icon on archived entries: asks, then permanently deletes the
-    /// entry and the photos/videos only it uses. Cancel is the default button.
-    private func deleteFromFeed(_ url: URL) {
+    /// Asks, then permanently deletes an archived entry and the photos/videos
+    /// only it uses. Cancel is the default button.
+    private func deletePermanently(_ url: URL) {
         guard let e = store.entry(at: url), e.isArchived else { return }
         let media = store.mediaOnlyUsedBy(e).count
         let alert = NSAlert()
@@ -165,7 +182,7 @@ struct FeedView: View {
     /// The feed's title, entries and HTML for the current filter and search.
     private var page: FeedPage {
         var page = FeedPage(all: store.entries, root: store.root, selection: selection ?? .all, search: search,
-                            latestCount: settings.latestCount, font: settings.postFont, canEdit: settings.canEdit)
+                            latestCount: settings.latestCount, font: settings.postFont)
         page.stillLoading = !store.isFullyLoaded
         return page
     }
@@ -188,7 +205,8 @@ struct JournalSidebar: View {
     @AppStorage("sidebar.tagsExpanded") private var tagsExpanded = true
     @AppStorage("sidebar.archiveExpanded") private var archiveExpanded = true
     @AppStorage("sidebar.sectionOrder") private var sectionOrderRaw = ""
-    @AppStorage("sidebar.expandedYears") private var expandedYearsRaw = ""
+    @AppStorage("sidebar.expandedYears") private var openYears = ""
+    @AppStorage("sidebar.expandedMonths") private var openMonths = ""
 
     var body: some View {
         let data = SidebarData(store.entries)
@@ -279,51 +297,68 @@ struct JournalSidebar: View {
         case .archive:
             // Not a DisclosureGroup: its triangle sits on the left and makes the whole
             // list indent every row. Ours sits on the right, like the section headers.
-            ForEach(data.months.keys.sorted(by: >), id: \.self) { year in
-                let open = expandedYears.contains(year)
-                HStack(spacing: 4) {
-                    Label(String(year), systemImage: "calendar")
-                    Spacer(minLength: 4)
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.15)) { toggleYear(year) }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                            .frame(width: 16, height: 16)
-                            .contentShape(Rectangle())
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(open ? "Hide months" : "Show months")
+            ForEach(data.dates.years, id: \.self) { year in
+                let open = OpenRows.contains(year, in: openYears)
+                dateRow(.year(year), String(year), level: 0, count: data.dates.count(year), open: open, showing: "months") {
+                    openYears = OpenRows.toggle(year, in: openYears)
                 }
-                .sidebarRow(SidebarItem.year(year), selection: selection)
                 .contextMenu { revealButton(store.archiveFolder(year: year)) }
                 if open {
-                    ForEach(data.months[year] ?? [], id: \.self) { m in
-                        // A hidden icon keeps month names in line with the year's text.
-                        Label {
-                            Text(DateFormatter().monthSymbols[m - 1])
-                        } icon: {
-                            Image(systemName: "calendar").hidden()
-                        }
-                        .sidebarRow(SidebarItem.month(year, m), selection: selection)
-                        .contextMenu { revealButton(store.archiveFolder(year: year, month: m)) }
+                    ForEach(data.dates.months(year), id: \.self) { month in
+                        monthRows(year, month, data.dates)
                     }
                 }
             }
         }
     }
 
-    /// Years whose months are showing under By Date (remembered per Mac).
-    private var expandedYears: Set<Int> {
-        Set(expandedYearsRaw.split(separator: ",").compactMap { Int($0) })
+    /// A month, and its days when it's open (remembered per Mac, like the years).
+    @ViewBuilder private func monthRows(_ year: Int, _ month: Int, _ dates: DateCounts) -> some View {
+        let key = year * 100 + month
+        let open = OpenRows.contains(key, in: openMonths)
+        dateRow(.month(year, month), DateFormatter().monthSymbols[month - 1], level: 1,
+                count: dates.count(year, month), open: open, showing: "days") {
+            openMonths = OpenRows.toggle(key, in: openMonths)
+        }
+        .contextMenu { revealButton(store.archiveFolder(year: year, month: month)) }
+        if open {
+            ForEach(dates.days(year, month), id: \.self) { day in
+                dateRow(.day(year, month, day), DateCounts.dayName(year, month, day), level: 2,
+                        count: dates.count(year, month, day))
+                    .contextMenu { revealButton(store.archiveFolder(year: year, month: month, day: day)) }
+            }
+        }
     }
 
-    private func toggleYear(_ year: Int) {
-        var years = expandedYears
-        if years.contains(year) { years.remove(year) } else { years.insert(year) }
-        expandedYearsRaw = years.sorted().map(String.init).joined(separator: ",")
+    /// A By Date row: its name, how many entries it has, and an arrow that opens it
+    /// (`toggle`; days have none, but keep its space so the counts line up).
+    private func dateRow(_ item: SidebarItem, _ name: String, level: Int, count: Int, open: Bool = false,
+                         showing: String = "", toggle: (() -> Void)? = nil) -> some View {
+        HStack(spacing: 4) {
+            // A hidden icon keeps month names in line with the year's text; days go further in.
+            Label {
+                Text(name).padding(.leading, level == 2 ? 10 : 0)
+            } icon: {
+                Image(systemName: "calendar").opacity(level == 0 ? 1 : 0)
+            }
+            Spacer(minLength: 4)
+            Text(count, format: .number).foregroundStyle(.secondary).monospacedDigit()
+            if let toggle {
+                Button { withAnimation(.easeInOut(duration: 0.15)) { toggle() } } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help(open ? "Hide \(showing)" : "Show \(showing)")
+            } else {
+                Color.clear.frame(width: 16, height: 16)
+            }
+        }
+        .sidebarRow(item, selection: selection)
     }
 
     /// "Reveal in Finder" for an archive folder (disabled if it doesn't exist).

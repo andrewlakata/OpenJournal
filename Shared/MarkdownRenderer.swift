@@ -75,21 +75,10 @@ final class MarkdownRenderer {
     a.chip { color: inherit; text-decoration: none; }
     a.chip:hover { background: var(--rule); color: var(--fg); }
     .warn { background: var(--warn-bg); color: var(--warn-fg); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
-    .actions { margin-left: auto; display: inline-flex; gap: 2px; }
     .meta .tags { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
-    .icon { display: inline-flex; padding: 4px; border-radius: 6px; color: var(--muted); }
-    .icon:hover { background: var(--chip); color: var(--accent); }
-    .icon.locked, .icon.locked:hover { background: none; color: var(--muted); cursor: default; }
-    .icon.danger:hover { color: #d70015; }       /* permanent delete */
-    .icon.caution:hover { color: #ff9500; }      /* archive (reversible) */
-    @media (prefers-color-scheme: dark) { .icon.caution:hover { color: #ff9f0a; } }
-    /* Touch screens: hover would stick after a tap, and the icons need room for a finger. */
+    /* Touch screens: hover would stick after a tap. */
     @media (hover: none) {
       a.chip:hover { background: var(--chip); color: inherit; }
-      .icon:hover, .icon.danger:hover, .icon.caution:hover { background: none; color: var(--muted); }
-      .actions { gap: 10px; }
-      .icon { padding: 7px; }
-      .icon svg { width: 19px; height: 19px; }
     }
     .content { margin-top: 12px; overflow-wrap: anywhere; }
     img { max-width: 100%; height: auto; border-radius: 6px; }

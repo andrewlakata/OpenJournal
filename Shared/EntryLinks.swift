@@ -2,11 +2,11 @@ import Foundation
 import WebKit
 
 /// Links inside rendered pages that the app handles itself:
-/// `oj-action://open|edit|archive|restore|delete|quicklook?path=…` for an entry or
+/// `oj-action://open|edit|quicklook?path=…` for an entry or
 /// photo, and `oj-action://tag?name=…` to show a tag.
 nonisolated enum EntryLink {
     static let scheme = "oj-action"
-    enum Action: String { case open, edit, archive, restore, delete, quicklook }
+    enum Action: String { case open, edit, quicklook }
 
     /// The entry file named by an `oj-action://…?path=` link.
     static func file(fromActionLink href: String) -> URL? {

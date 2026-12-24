@@ -28,10 +28,13 @@ struct JournalView: View {
                     }
             }
         }
+        // Going back to the feed on iPhone sets this to .sidebar though the feed is what
+        // shows; closing a post after that (archive, delete) would skip past the feed.
+        .onChange(of: nav.path) { _, path in if !path.isEmpty { compactColumn = .detail } }
         .sheet(isPresented: $showSettings) { SettingsScreen() }
         .sheet(isPresented: $askName) { NamePrompt() }
         .onAppear { if settings.needsName { askName = true } }   // first run (or an old "Me")
-        .entryActionAlerts()
+        .blankEntryAlert()
         .errorAlert()
     }
 }
@@ -43,7 +46,6 @@ struct FeedScreen: View {
     @Environment(FileStore.self) private var store
     @Environment(FeedState.self) private var feed
     @Environment(Navigator.self) private var nav
-    @Environment(EntryActionState.self) private var actions
     @Environment(\.horizontalSizeClass) private var sizeClass
     /// The web view has drawn a page (its first start takes a moment).
     @State private var pageShown = false
@@ -56,8 +58,7 @@ struct FeedScreen: View {
 
     private var page: FeedPage {
         var page = FeedPage(all: store.entries, root: store.root, selection: feed.selection ?? .all,
-                            search: feed.search, latestCount: settings.latestCount, font: settings.postFont,
-                            canEdit: settings.canEdit)
+                            search: feed.search, latestCount: settings.latestCount, font: settings.postFont)
         page.newEntryHint = "Tap the New Entry button to write the first one."
         page.stillLoading = !store.isFullyLoaded
         return page
@@ -69,9 +70,6 @@ struct FeedScreen: View {
         WebPage(html: page.html, root: store.root, scrollKey: page.scrollKey,
                 onOpen: { nav.open($0) },
                 onEdit: { url in if canEdit(url) { nav.edit(url) } },
-                onArchive: { actions.archive($0) },
-                onRestore: { actions.restore($0) },
-                onDelete: { actions.confirmDelete($0) },
                 onTag: { feed.selection = .tag($0) },
                 onLoaded: { pageShown = true })
             .pageBackground()
@@ -163,12 +161,11 @@ struct PostScreen: View {
     @Environment(FileStore.self) private var store
     @Environment(FeedState.self) private var feed
     @Environment(Navigator.self) private var nav
-    @Environment(EntryActionState.self) private var actions
 
     var body: some View {
         let entry = store.entries.first { $0.url == url.standardizedFileURL } ?? store.entry(at: url)
         let page = FeedPage(all: store.entries, root: store.root, selection: .all, search: "",
-                            latestCount: settings.latestCount, font: settings.postFont, canEdit: settings.canEdit)
+                            latestCount: settings.latestCount, font: settings.postFont)
         let html: String = if let entry, let root = store.root {
             MarkdownRenderer.page(body: page.article(entry, root: root, titleLinks: false), font: settings.postFont)
         } else {
@@ -176,9 +173,6 @@ struct PostScreen: View {
         }
         WebPage(html: html, root: store.root, scrollKey: url,
                 onEdit: { if let entry, settings.canEdit(entry) { nav.edit($0) } },
-                onArchive: { actions.archive($0) },
-                onRestore: { actions.restore($0) },
-                onDelete: { actions.confirmDelete($0) },
                 onTag: { tag in
                     feed.selection = .tag(tag)
                     nav.path = []
@@ -211,104 +205,41 @@ extension View {
     }
 }
 
-// MARK: Archive, restore, delete
-
-/// Archive / restore / permanent delete from the feed or a post, with the
-/// confirmation for deleting and the question about leaving an empty entry.
-@Observable
-final class EntryActionState {
-    var store: FileStore?
-    var nav: Navigator?
-    /// An archived entry waiting for the user to confirm permanent deletion.
-    var deleting: Entry?
-
-    func archive(_ url: URL) {
-        guard let store, let e = store.entry(at: url) else { return }
-        do {
-            try store.archive(e)
-            nav?.entryMoved(from: e.url, to: nil)
-        } catch {
-            AlertCenter.show("Couldn't archive: \(error.localizedDescription)")
-        }
-    }
-
-    func restore(_ url: URL) {
-        guard let store, let e = store.entry(at: url) else { return }
-        do {
-            let newURL = try store.restore(e)
-            nav?.entryMoved(from: e.url, to: newURL)
-        } catch {
-            AlertCenter.show("Couldn't restore: \(error.localizedDescription)")
-        }
-    }
-
-    func confirmDelete(_ url: URL) {
-        guard let e = store?.entry(at: url), e.isArchived else { return }
-        deleting = e
-    }
-
-    func deleteConfirmed() {
-        guard let store, let e = deleting else { return }
-        deleting = nil
-        do {
-            try store.deletePermanently(e)
-            nav?.entryMoved(from: e.url, to: nil)
-        } catch {
-            AlertCenter.show("Couldn't delete: \(error.localizedDescription)")
-        }
-    }
-
-    /// Archives an entry left with no title, tags or text, if it's still empty.
-    func archiveBlank(_ entry: Entry) {
-        guard let store, let current = store.entry(at: entry.url) else { return }
-        guard current.isBlank else {
-            AlertCenter.show("“\(current.displayTitle)” has content now, so it was kept.")
-            return
-        }
-        archive(current.url)
-    }
-}
+// MARK: Empty entries
 
 extension View {
-    fileprivate func entryActionAlerts() -> some View { modifier(EntryActionAlerts()) }
+    fileprivate func blankEntryAlert() -> some View { modifier(BlankEntryAlert()) }
 }
 
-private struct EntryActionAlerts: ViewModifier {
+/// Asks what to do with an entry that was left with no title, tags or text.
+private struct BlankEntryAlert: ViewModifier {
     @Environment(FileStore.self) private var store
     @Environment(Navigator.self) private var nav
-    @State private var actions = EntryActionState()
 
     func body(content: Content) -> some View {
         content
-            .environment(actions)
-            .onAppear {
-                actions.store = store
-                actions.nav = nav
-            }
-            .alert(deleteTitle, isPresented: Binding(get: { actions.deleting != nil },
-                                                    set: { if !$0 { actions.deleting = nil } })) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) { actions.deleteConfirmed() }
-            } message: {
-                Text(deleteMessage)
-            }
             .alert("Archive this empty entry?", isPresented: Binding(get: { nav.blankEntry != nil },
                                                                     set: { if !$0 { nav.blankEntry = nil } })) {
                 Button("Keep Draft", role: .cancel) {}
-                Button("Archive") { if let e = nav.blankEntry { actions.archiveBlank(e) } }
+                Button("Archive") { if let e = nav.blankEntry { archive(e) } }
             } message: {
                 Text("“\(nav.blankEntry?.displayTitle ?? "")” has no title, tags or text. "
                      + "Archive moves it to the Archive (you can restore it); Keep Draft leaves it under Drafts.")
             }
     }
 
-    private var deleteTitle: String { "Permanently delete “\(actions.deleting?.displayTitle ?? "")”?" }
-
-    private var deleteMessage: String {
-        guard let e = actions.deleting else { return "" }
-        let media = store.mediaOnlyUsedBy(e).count
-        return "This deletes the entry"
-            + (media == 0 ? "" : " and \(media) \(media == 1 ? "media file" : "media files") only it uses")
-            + " from the journal folder. This can’t be undone."
+    /// Archives the entry if it's still empty.
+    private func archive(_ entry: Entry) {
+        guard let current = store.entry(at: entry.url) else { return }
+        guard current.isBlank else {
+            AlertCenter.show("“\(current.displayTitle)” has content now, so it was kept.")
+            return
+        }
+        do {
+            try store.archive(current)
+            nav.entryMoved(from: current.url, to: nil)
+        } catch {
+            AlertCenter.show("Couldn't archive: \(error.localizedDescription)")
+        }
     }
 }

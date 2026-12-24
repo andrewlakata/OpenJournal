@@ -26,6 +26,9 @@ struct EditorScreen: View {
     @State private var showFilePicker = false
     /// Very large files waiting for an answer before they're added.
     @State private var largeFiles: LargeFilesQuestion?
+    /// Archiving or deleting, waiting for the user to confirm.
+    @State private var confirming: Confirmation?
+    private enum Confirmation { case archive, delete }
     @State private var showDatePicker = false
     @State private var draftCreated = Date.now
     /// A new entry starts with the cursor in the title.
@@ -50,9 +53,16 @@ struct EditorScreen: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 if entry?.isArchived == true {
-                    Button(action: restore) { Label("Restore", systemImage: "arrow.uturn.backward") }
+                    Menu {
+                        Button(action: restore) { Label("Restore to Folder", systemImage: "arrow.uturn.backward") }
+                        Button(role: .destructive) { ask(.delete) } label: {
+                            Label("Delete Permanently", systemImage: "trash")
+                        }
+                    } label: {
+                        Label("More", systemImage: "ellipsis")
+                    }
                 } else {
-                    Button(action: archive) { Label("Archive", systemImage: "archivebox") }
+                    Button { ask(.archive) } label: { Label("Archive", systemImage: "archivebox") }
                 }
             }
         }
@@ -97,6 +107,16 @@ struct EditorScreen: View {
             Button("Add") { answerLargeFiles(true) }
         } message: { question in
             Text(question.files.message)
+        }
+        .alert(confirmTitle, isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
+               presenting: confirming) { action in
+            Button("Cancel", role: .cancel) {}
+            switch action {
+            case .archive: Button("Move to Archive", action: archive)
+            case .delete: Button("Delete", role: .destructive, action: deletePermanently)
+            }
+        } message: { action in
+            Text(confirmMessage(action))
         }
         .sheet(isPresented: $showDatePicker) { datePicker }
     }
@@ -293,6 +313,40 @@ struct EditorScreen: View {
         guard !relocated, let e = entry, e.isBlank, !e.isArchived else { return }
         let nav = nav
         DispatchQueue.main.async { nav.blankEntry = e }   // once the editor has gone
+    }
+
+    // MARK: Archive, restore, delete
+
+    /// Saves, then asks before archiving or deleting.
+    private func ask(_ action: Confirmation) {
+        saveNow()
+        guard !dirty else { return }   // save failed: leave it alone
+        confirming = action
+    }
+
+    private var confirmTitle: String {
+        let name = "“\(entry?.displayTitle ?? "")”"
+        return confirming == .delete ? "Permanently delete \(name)?" : "Move \(name) to the Archive?"
+    }
+
+    private func confirmMessage(_ action: Confirmation) -> String {
+        guard action == .delete else { return "You can restore it from the Archive at any time." }
+        let media = entry.map { store.mediaOnlyUsedBy($0).count } ?? 0
+        return "This deletes the entry"
+            + (media == 0 ? "" : " and \(media) \(media == 1 ? "media file" : "media files") only it uses")
+            + " from the journal folder. This can’t be undone."
+    }
+
+    private func deletePermanently() {
+        saveTask?.cancel()
+        guard let e = entry else { return }
+        do {
+            try store.deletePermanently(e)
+            relocated = true   // a late autosave must not write the file again
+            nav.entryMoved(from: e.url, to: nil)
+        } catch {
+            AlertCenter.show("Couldn't delete: \(error.localizedDescription)")
+        }
     }
 
     private func archive() {

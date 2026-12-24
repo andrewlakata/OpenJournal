@@ -3,8 +3,7 @@ import WebKit
 import QuickLook
 
 /// A WKWebView showing a rendered page (the feed or one post). Links inside it
-/// (`oj-action://…`) open, edit, archive, restore or delete entries, show a tag,
-/// or open a photo in Quick Look; http(s) links open in Safari; anything else is
+/// (`oj-action://…`) open or edit entries, show a tag, or open a photo in Quick Look; http(s) links open in Safari; anything else is
 /// blocked. Photos come from the display-copy cache through `ojfile://`, and page
 /// content runs no JavaScript and loads nothing from the web.
 struct WebPage: UIViewRepresentable {
@@ -15,9 +14,6 @@ struct WebPage: UIViewRepresentable {
     var scrollKey: AnyHashable = 0
     var onOpen: ((URL) -> Void)? = nil
     var onEdit: ((URL) -> Void)? = nil
-    var onArchive: ((URL) -> Void)? = nil
-    var onRestore: ((URL) -> Void)? = nil
-    var onDelete: ((URL) -> Void)? = nil
     var onTag: ((String) -> Void)? = nil
     /// Called once the page has been drawn (or failed to load).
     var onLoaded: (() -> Void)? = nil
@@ -36,6 +32,7 @@ struct WebPage: UIViewRepresentable {
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
         view.allowsLinkPreview = false
+        context.coordinator.watch(view)
         return view
     }
 
@@ -47,7 +44,11 @@ struct WebPage: UIViewRepresentable {
         let keepScroll = c.lastHTML != nil && scrollKey == c.lastScrollKey
         c.lastHTML = html
         c.lastScrollKey = scrollKey
-        c.pendingScrollY = keepScroll ? view.scrollView.contentOffset.y : 0
+        if !keepScroll { c.leftAtY = 0 }
+        if c.pageLost { return c.redraw() }
+        // A page still loading hasn't got back to its place yet: keep aiming for it.
+        let y = c.pendingScrollY > 0 ? c.pendingScrollY : view.scrollView.contentOffset.y
+        c.pendingScrollY = keepScroll ? y : 0
         view.loadHTMLString(html, baseURL: nil)
     }
 
@@ -58,20 +59,83 @@ struct WebPage: UIViewRepresentable {
         var lastScrollKey: AnyHashable?
         var pendingScrollY: CGFloat = 0
 
+        // MARK: Pages iOS has dropped
+
+        private weak var view: WKWebView?
+        /// The page was lost and has yet to be drawn again.
+        fileprivate private(set) var pageLost = false
+        private var lastRedraw = Date.distantPast
+        /// Where the page was scrolled to when the app was left (WebKit forgets).
+        fileprivate var leftAtY: CGFloat = 0
+        private var returned = Date.distantPast
+
+        func watch(_ view: WKWebView) {
+            self.view = view
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(appLeft),
+                               name: UIApplication.willResignActiveNotification, object: nil)
+            for name in [UIApplication.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+                center.addObserver(self, selector: #selector(appReturned), name: name, object: nil)
+            }
+        }
+
+        /// iOS ends the process that draws the page to free memory, mostly while the
+        /// app is in the background. WebKit can't reload a page made from a string,
+        /// so it would stay blank: draw it again, once the app is in use.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            pageLost = true
+            // Lost while in use, not while away: that place is out of date.
+            if UIApplication.shared.applicationState == .active, Date().timeIntervalSince(returned) > 5 { leftAtY = 0 }
+            // Lost again straight away: wait for the next return rather than loop.
+            guard UIApplication.shared.applicationState != .background,
+                  Date().timeIntervalSince(lastRedraw) > 5 else { return }
+            redraw()
+        }
+
+        @objc private func appLeft() {
+            guard !pageLost, let view else { return }
+            leftAtY = pendingScrollY > 0 ? pendingScrollY : view.scrollView.contentOffset.y
+        }
+
+        @objc private func appReturned() {
+            returned = Date()
+            if pageLost { redraw() }
+        }
+
+        fileprivate func redraw() {
+            guard let view, let lastHTML else { return }
+            pageLost = false
+            lastRedraw = Date()
+            pendingScrollY = leftAtY
+            view.loadHTMLString(lastHTML, baseURL: nil)
+        }
+
+        // MARK: Loading
+
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             parent?.onLoaded?()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             parent?.onLoaded?()
+            restoreScroll(webView)
+        }
+
+        /// Goes back to `pendingScrollY`. The page can take a moment to get its full
+        /// height (most of all after iOS dropped it), so this tries again for up to
+        /// 3 s, until it has stayed there, or the reader scrolls.
+        private func restoreScroll(_ webView: WKWebView, attempt: Int = 0) {
+            let scroll = webView.scrollView
             guard pendingScrollY > 0 else { return }
+            if scroll.isTracking || scroll.isDragging || scroll.isDecelerating { return pendingScrollY = 0 }
             let y = pendingScrollY
-            pendingScrollY = 0
-            // Twice: once now, once after the photos have had a moment to load.
-            webView.scrollView.setContentOffset(CGPoint(x: 0, y: y), animated: false)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                let maxY = max(0, webView.scrollView.contentSize.height - webView.scrollView.bounds.height)
-                webView.scrollView.setContentOffset(CGPoint(x: 0, y: min(y, maxY)), animated: false)
+            let maxY = max(0, scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            if attempt > 0, maxY >= y, abs(scroll.contentOffset.y - y) < 1 { return pendingScrollY = 0 }
+            let last = attempt == 30
+            if maxY >= y || last { scroll.setContentOffset(CGPoint(x: 0, y: min(y, maxY)), animated: false) }
+            if last { return pendingScrollY = 0 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak webView] in
+                if let webView { self?.restoreScroll(webView, attempt: attempt + 1) }
             }
         }
 
@@ -92,9 +156,6 @@ struct WebPage: UIViewRepresentable {
                 switch EntryLink.Action(rawValue: url.host ?? "") {
                 case .open: parent?.onOpen?(file)
                 case .edit: parent?.onEdit?(file)
-                case .archive: parent?.onArchive?(file)
-                case .restore: parent?.onRestore?(file)
-                case .delete: parent?.onDelete?(file)
                 case .quicklook: QuickLookPresenter.shared.show(file, among: Self.mediaFiles(in: lastHTML ?? ""))
                 case nil: break
                 }

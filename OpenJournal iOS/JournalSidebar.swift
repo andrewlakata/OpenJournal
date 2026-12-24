@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The journal's filters: the open journal, Library (Latest, Drafts, Archive,
-/// Sync Conflicts), Authors, Tags and By Date (years → months). Sections collapse
+/// Sync Conflicts), Authors, Tags and By Date (years → months → days). Sections collapse
 /// and can be moved up or down (press and hold a section title).
 struct JournalSidebar: View {
     @Environment(AppSettings.self) private var settings
@@ -19,7 +19,8 @@ struct JournalSidebar: View {
     @AppStorage("sidebar.tagsExpanded") private var tagsExpanded = true
     @AppStorage("sidebar.archiveExpanded") private var archiveExpanded = true
     @AppStorage("sidebar.sectionOrder") private var sectionOrderRaw = ""
-    @AppStorage("sidebar.expandedYears") private var expandedYearsRaw = ""
+    @AppStorage("sidebar.expandedYears") private var openYears = ""
+    @AppStorage("sidebar.expandedMonths") private var openMonths = ""
 
     @State private var renaming: Rename?
     @State private var newName = ""
@@ -118,30 +119,61 @@ struct JournalSidebar: View {
                     .contextMenu { Button("Rename Tag…") { startRenameTag(tag) } }
             }
         case .archive:
-            ForEach(data.months.keys.sorted(by: >), id: \.self) { year in
+            ForEach(data.dates.years, id: \.self) { year in
+                let open = OpenRows.contains(year, in: openYears)
+                dateRow(.year(year), String(year), level: 0, count: data.dates.count(year), open: open, showing: "months") {
+                    openYears = OpenRows.toggle(year, in: openYears)
+                }
+                if open {
+                    ForEach(data.dates.months(year), id: \.self) { month in
+                        monthRows(year, month, data.dates)
+                    }
+                }
+            }
+        }
+    }
+
+    /// A month, and its days when it's open.
+    @ViewBuilder private func monthRows(_ year: Int, _ month: Int, _ dates: DateCounts) -> some View {
+        let key = year * 100 + month
+        let open = OpenRows.contains(key, in: openMonths)
+        dateRow(.month(year, month), DateFormatter().monthSymbols[month - 1], level: 1,
+                count: dates.count(year, month), open: open, showing: "days") {
+            openMonths = OpenRows.toggle(key, in: openMonths)
+        }
+        if open {
+            ForEach(dates.days(year, month), id: \.self) { day in
+                dateRow(.day(year, month, day), DateCounts.dayName(year, month, day), level: 2,
+                        count: dates.count(year, month, day))
+            }
+        }
+    }
+
+    /// A By Date row: its name, how many entries it has, and an arrow that opens it
+    /// (`toggle`; days have none, but keep its space so the counts line up).
+    private func dateRow(_ item: SidebarItem, _ name: String, level: Int, count: Int, open: Bool = false,
+                         showing: String = "", toggle: (() -> Void)? = nil) -> some View {
+        HStack {
+            row(item) {
                 HStack {
-                    row(.year(year)) { Label(String(year), systemImage: "calendar") }
-                    Button {
-                        withAnimation { toggleYear(year) }
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .rotationEffect(.degrees(expandedYears.contains(year) ? 90 : 0))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(expandedYears.contains(year) ? "Hide months" : "Show months")
+                    Label(name, systemImage: "calendar").labelStyle(DateLabelStyle(level: level))
+                    Spacer(minLength: 4)
+                    Text(count, format: .number).foregroundStyle(.secondary).monospacedDigit()
                 }
-                if expandedYears.contains(year) {
-                    ForEach(data.months[year] ?? [], id: \.self) { month in
-                        row(.month(year, month)) {
-                            Label(DateFormatter().monthSymbols[month - 1], systemImage: "calendar")
-                                .labelStyle(IndentedLabelStyle())
-                        }
-                    }
+            }
+            if let toggle {
+                Button { withAnimation { toggle() } } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(open ? "Hide \(showing)" : "Show \(showing)")
+            } else {
+                Color.clear.frame(width: 28, height: 28).accessibilityHidden(true)
             }
         }
     }
@@ -219,16 +251,6 @@ struct JournalSidebar: View {
         }
     }
 
-    private var expandedYears: Set<Int> {
-        Set(expandedYearsRaw.split(separator: ",").compactMap { Int($0) })
-    }
-
-    private func toggleYear(_ year: Int) {
-        var years = expandedYears
-        if years.contains(year) { years.remove(year) } else { years.insert(year) }
-        expandedYearsRaw = years.sorted().map(String.init).joined(separator: ",")
-    }
-
     // MARK: Renaming
 
     private struct Rename {
@@ -292,12 +314,16 @@ struct JournalSidebar: View {
     private static func entries(_ n: Int) -> String { "\(n) \(n == 1 ? "entry" : "entries")" }
 }
 
-/// Month rows sit under their year: the icon is hidden but keeps its space.
-private struct IndentedLabelStyle: LabelStyle {
+/// Months and days sit under their year: the icon is hidden but keeps its space,
+/// and days go a little further in.
+private struct DateLabelStyle: LabelStyle {
+    let level: Int
+
     func makeBody(configuration: Configuration) -> some View {
-        HStack {
-            configuration.icon.hidden()
-            configuration.title
+        Label {
+            configuration.title.padding(.leading, level == 2 ? 14 : 0)
+        } icon: {
+            configuration.icon.opacity(level == 0 ? 1 : 0)
         }
     }
 }

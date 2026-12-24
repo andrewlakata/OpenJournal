@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum SidebarItem: Hashable {
-    case all, drafts, archived, author(String), tag(String), year(Int), month(Int, Int), conflicts
+    case all, drafts, archived, author(String), tag(String), year(Int), month(Int, Int), day(Int, Int, Int), conflicts
 
     /// Archived entries only appear under Archive. Drafts (`status: draft`) only
     /// appear under Drafts and Sync Conflicts, so unfinished entries stay out of the feed.
@@ -22,6 +22,9 @@ enum SidebarItem: Hashable {
         case .month(let y, let m):
             let c = Calendar.current.dateComponents([.year, .month], from: e.created)
             return c.year == y && c.month == m
+        case .day(let y, let m, let d):
+            let c = Calendar.current.dateComponents([.year, .month, .day], from: e.created)
+            return c.year == y && c.month == m && c.day == d
         }
     }
 }
@@ -74,7 +77,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 struct SidebarData {
     var authors: [String]
     var tags: [String]
-    var months: [Int: [Int]]
+    var dates: DateCounts
     var conflicts: Int
     var drafts: Int
     var archived: Int
@@ -85,9 +88,7 @@ struct SidebarData {
         let entries = all.filter { !$0.isDraft && !$0.isArchived }
         authors = Set(entries.map(\.author).filter { !$0.isEmpty }).sorted()
         tags = Set(entries.flatMap(\.tags)).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
-        months = Dictionary(grouping: entries.filter { $0.created != .distantPast }) {
-            Calendar.current.component(.year, from: $0.created)
-        }.mapValues { Set($0.map { Calendar.current.component(.month, from: $0.created) }).sorted(by: >) }
+        dates = DateCounts(entries)
         conflicts = all.filter { $0.isConflictCopy && !$0.isArchived }.count
         drafts = all.filter { $0.isDraft && !$0.isArchived }.count
         archived = all.filter(\.isArchived).count
@@ -98,8 +99,55 @@ struct SidebarData {
         case .library: return true
         case .authors: return !authors.isEmpty
         case .tags: return !tags.isEmpty
-        case .archive: return !months.isEmpty
+        case .archive: return !dates.years.isEmpty
         }
+    }
+}
+
+/// How many entries each year, month and day has, for By Date. The same entries
+/// show when the row is picked. Lists are newest first.
+struct DateCounts {
+    /// year → month → day → entries
+    private var counts: [Int: [Int: [Int: Int]]] = [:]
+
+    init(_ entries: [Entry]) {
+        let calendar = Calendar.current
+        for e in entries where e.created != .distantPast {
+            let c = calendar.dateComponents([.year, .month, .day], from: e.created)
+            guard let y = c.year, let m = c.month, let d = c.day else { continue }
+            counts[y, default: [:]][m, default: [:]][d, default: 0] += 1
+        }
+    }
+
+    var years: [Int] { counts.keys.sorted(by: >) }
+    func months(_ y: Int) -> [Int] { (counts[y] ?? [:]).keys.sorted(by: >) }
+    func days(_ y: Int, _ m: Int) -> [Int] { (counts[y]?[m] ?? [:]).keys.sorted(by: >) }
+
+    func count(_ y: Int) -> Int { (counts[y] ?? [:]).values.reduce(0) { $0 + $1.values.reduce(0, +) } }
+    func count(_ y: Int, _ m: Int) -> Int { (counts[y]?[m] ?? [:]).values.reduce(0, +) }
+    func count(_ y: Int, _ m: Int, _ d: Int) -> Int { counts[y]?[m]?[d] ?? 0 }
+
+    /// "Sat 5", in the order the user's region writes it.
+    static func dayName(_ y: Int, _ m: Int, _ d: Int) -> String {
+        date(y, m, d).map { $0.formatted(.dateTime.weekday(.abbreviated).day()) } ?? String(d)
+    }
+
+    static func date(_ y: Int, _ m: Int, _ d: Int) -> Date? {
+        Calendar.current.date(from: DateComponents(year: y, month: m, day: d))
+    }
+}
+
+/// The numbers of the opened rows, kept as text in the settings ("2026,2025").
+/// A month is year × 100 + month (202612).
+enum OpenRows {
+    static func contains(_ n: Int, in raw: String) -> Bool { set(raw).contains(n) }
+
+    static func toggle(_ n: Int, in raw: String) -> String {
+        set(raw).symmetricDifference([n]).sorted().map(String.init).joined(separator: ",")
+    }
+
+    private static func set(_ raw: String) -> Set<Int> {
+        Set(raw.split(separator: ",").compactMap { Int($0) })
     }
 }
 
@@ -112,7 +160,6 @@ struct FeedPage {
     var search: String
     var latestCount: Int
     var font: PostFont
-    var canEdit: (Entry) -> Bool
     /// How to make a new entry, for the empty feed's message.
     var newEntryHint = "Press ⌘N to write the first one."
     /// Older entries are still being read (see `FileStore.isFullyLoaded`).
@@ -129,6 +176,8 @@ struct FeedPage {
         case .tag(let t): return "#\(t)"
         case .year(let y): return String(y)
         case .month(let y, let m): return "\(DateFormatter().monthSymbols[m - 1]) \(y)"
+        case .day(let y, let m, let d):
+            return DateCounts.date(y, m, d)?.formatted(date: .long, time: .omitted) ?? "\(y)-\(m)-\(d)"
         case .conflicts: return "Sync Conflicts"
         case .drafts: return "Drafts"
         case .archived: return "Archive"
@@ -203,24 +252,6 @@ struct FeedPage {
         if e.isConflictCopy {
             meta += "<span class=\"warn\" title=\"\(esc(e.url.lastPathComponent))\">⚠︎ Sync conflict copy — compare with the original and merge by hand</span>"
         }
-        // The pencil only shows on drafts and on a single post; in the feed the title opens the post.
-        // A partner's entry shows a lock there instead, which does nothing.
-        var actions = ""
-        if e.isDraft || !titleLinks {
-            actions = canEdit(e)
-                ? "<a class=\"icon\" href=\"\(edit)\" title=\"Edit\" aria-label=\"Edit\">\(Self.editIcon)</a>"
-                : "<span class=\"icon locked\" title=\"Only \(esc(e.author)) can edit this entry\" aria-label=\"Locked\">\(Self.lockIcon)</span>"
-        }
-        if e.isArchived {
-            let restore = esc(EntryLink.actionLink(.restore, for: e.url))
-            actions += "<a class=\"icon\" href=\"\(restore)\" title=\"Restore to its date folder\" aria-label=\"Restore\">\(Self.restoreIcon)</a>"
-            let delete = esc(EntryLink.actionLink(.delete, for: e.url))
-            actions += "<a class=\"icon danger\" href=\"\(delete)\" title=\"Delete permanently\" aria-label=\"Delete permanently\">\(Self.trashIcon)</a>"
-        } else if e.isDraft {
-            let archive = esc(EntryLink.actionLink(.archive, for: e.url))
-            actions += "<a class=\"icon caution\" href=\"\(archive)\" title=\"Move to the Archive\" aria-label=\"Archive\">\(Self.archiveIcon)</a>"
-        }
-        meta += "<span class=\"actions\">\(actions)</span>"
         // Tags get a line of their own under the author and date, so they wrap together.
         if !e.tags.isEmpty {
             meta += "<span class=\"tags\">" + e.tags.map { t in
@@ -233,13 +264,4 @@ struct FeedPage {
         <div class="content">\(e.hasNoText ? "<p class=\"draft\">Nothing written yet — <a href=\"\(edit)\">continue this draft</a>.</p>" : MarkdownRenderer.shared.html(for: e, root: root))</div></article>
         """
     }
-
-    // Inline SVG icons (the web view can't use SF Symbols); they follow the text color.
-    static let svgOpen = #"<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">"#
-    /// A pencil over an open square, like SF Symbols' square.and.pencil (the app's Edit icon).
-    static let editIcon = svgOpen + #"<path d="M7.6 2.9H4.1a1.3 1.3 0 0 0-1.3 1.3v7.7a1.3 1.3 0 0 0 1.3 1.3h7.7a1.3 1.3 0 0 0 1.3-1.3V8.4"/><path d="M12.1 1.9l1.9 1.9-5.9 5.9-2.5.6.6-2.5z"/></svg>"#
-    static let lockIcon = svgOpen + #"<rect x="3.2" y="7" width="9.6" height="6.8" rx="1.3"/><path d="M5.4 7V5a2.6 2.6 0 0 1 5.2 0v2"/></svg>"#
-    static let archiveIcon = svgOpen + #"<rect x="2" y="2.8" width="12" height="3.2" rx=".8"/><path d="M3.2 6v6.4a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V6"/><path d="M6.4 8.6h3.2"/></svg>"#
-    static let trashIcon = svgOpen + #"<path d="M2.5 4.2h11"/><path d="M6.2 4.2V2.6h3.6v1.6"/><path d="M3.9 4.2l.7 9.2h6.8l.7-9.2"/><path d="M6.6 6.8v4.2M9.4 6.8v4.2"/></svg>"#
-    static let restoreIcon = svgOpen + #"<path d="M5.5 3.5L2.8 6.2l2.7 2.7"/><path d="M2.8 6.2h7a3.4 3.4 0 0 1 0 6.8H7"/></svg>"#
 }

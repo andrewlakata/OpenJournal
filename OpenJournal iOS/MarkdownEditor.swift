@@ -132,9 +132,11 @@ final class MarkdownUITextView: UITextView {
 
     init() {
         super.init(frame: .zero, textContainer: nil)
-        placeholder.text = "Write something here. Paste, or use the photo and file buttons to add photos, videos and audio."
-        placeholder.font = MarkdownEditor.font
-        placeholder.textColor = .placeholderText
+        // The text's own font and line spacing, so its lines sit where typed ones will.
+        placeholder.attributedText = NSAttributedString(
+            string: "Write something here. Paste, or use the photo and file buttons to add photos, videos and audio.",
+            attributes: [.font: MarkdownEditor.font, .foregroundColor: UIColor.placeholderText,
+                         .paragraphStyle: MarkdownEditor.paragraphStyle])
         placeholder.numberOfLines = 0
         addSubview(placeholder)
     }

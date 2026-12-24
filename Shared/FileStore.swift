@@ -388,12 +388,13 @@ final class FileStore {
         return url.standardizedFileURL
     }
 
-    /// The existing folder for an archive year (`YYYY`) or month (`YYYY/MM`):
+    /// The existing folder for a year (`YYYY`), month (`YYYY/MM`) or day (`YYYY/MM/DD`):
     /// at the root, else in the old `journal/` folder. Nil if neither exists.
-    func archiveFolder(year: Int, month: Int? = nil) -> URL? {
+    func archiveFolder(year: Int, month: Int? = nil, day: Int? = nil) -> URL? {
         guard let root else { return nil }
         var rel = String(format: "%04d", year)
         if let month { rel += String(format: "/%02d", month) }
+        if let day { rel += String(format: "/%02d", day) }
         return [root, root.appending(path: Self.legacyFolder)]
             .map { $0.appending(path: rel) }
             .first { FileManager.default.fileExists(atPath: $0.path) }
