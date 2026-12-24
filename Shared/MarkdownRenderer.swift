@@ -48,6 +48,26 @@ final class MarkdownRenderer {
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    /// The widest a post's text gets, in points. The Mac editor uses it too.
+    #if os(macOS)
+    nonisolated static let columnWidth = 600
+    /// The tallest a photo or video gets; taller ones shrink, keeping their shape.
+    nonisolated static let maxMediaHeight: Int? = 600
+    #else
+    nonisolated static let columnWidth = 640
+    nonisolated static let maxMediaHeight: Int? = nil
+    #endif
+
+    /// The width and height a photo or video is laid out with, and whether it was
+    /// made smaller to fit `maxMediaHeight` (it then gets a line of its own).
+    nonisolated static func mediaBox(_ size: CGSize) -> (width: Int, height: Int, shrunk: Bool) {
+        guard let maxHeight = maxMediaHeight, size.height > CGFloat(maxHeight) else {
+            return (Int(size.width), Int(size.height), false)
+        }
+        let width = (size.width * CGFloat(maxHeight) / size.height).rounded()
+        return (max(Int(width), 1), maxHeight, true)
+    }
+
     nonisolated static let css = """
     :root { color-scheme: light dark; --fg:#1d1d1f; --muted:#6e6e73; --bg:#ffffff; --card:#ffffff;
             --rule:#e5e5ea; --accent:#0a66d8; --warn-bg:#fff4d6; --warn-fg:#7a5200; --chip:#f0f0f3; }
@@ -57,7 +77,7 @@ final class MarkdownRenderer {
     }
     html { background: var(--bg); }
     body { font: 15px/1.6 -apple-system, "Helvetica Neue", sans-serif; color: var(--fg);
-           max-width: 640px; margin: 0 auto; padding: 24px 28px 64px; }
+           max-width: \(columnWidth)px; margin: 0 auto; padding: 24px 28px 64px; }
     @media (max-width: 500px) { body { padding: 16px 20px 64px; } }
     html { -webkit-text-size-adjust: 100%; }
     article { padding: 8px 0 32px; border-bottom: 1px dotted var(--rule); margin-bottom: 24px; }
@@ -81,10 +101,12 @@ final class MarkdownRenderer {
       a.chip:hover { background: var(--chip); color: inherit; }
     }
     .content { margin-top: 12px; overflow-wrap: anywhere; }
-    img { max-width: 100%; height: auto; border-radius: 6px; }
+    img { max-width: 100%; height: auto; max-height: \(maxMediaHeight.map { "\($0)px" } ?? "none");
+          object-fit: contain; object-position: left top; border-radius: 6px; }
     /* iPhone HDR photos would otherwise glow brighter than the page's white. */
     html, img { dynamic-range-limit: standard; }
     a.media { display: inline-block; position: relative; max-width: 100%; cursor: zoom-in; vertical-align: top; }
+    a.media.shrunk { display: block; width: fit-content; }   /* narrow ones stack along the text's left edge */
     a.media img { display: block; background: rgba(128,128,128,.14); }   /* shows while a photo loads or downloads */
     a.media.video img { background: #000; margin: 8px 0; }
     a.media .play { position: absolute; inset: 0; margin: auto; width: 54px; height: 54px; border-radius: 50%;
@@ -146,15 +168,17 @@ nonisolated private struct ImageSourceRewriter: MarkupRewriter {
         // screen. The real ratio takes over once it loads.
         let size = MediaCache.displaySize(of: file)
             ?? (isVideo ? CGSize(width: 1600, height: 900) : CGSize(width: 1600, height: 1200))
-        let dims = " width=\"\(Int(size.width))\" height=\"\(Int(size.height))\""
+        let box = MarkdownRenderer.mediaBox(size)
+        let dims = " width=\"\(box.width)\" height=\"\(box.height)\""
+        let shrunk = box.shrunk ? " shrunk" : ""
         let img = "<img src=\"\(esc(display.absoluteString))\"\(dims) loading=\"lazy\" decoding=\"async\""
         if isVideo {
-            return InlineHTML("<a class=\"media video\" href=\"\(link)\" title=\"Open in Quick Look\">"
+            return InlineHTML("<a class=\"media video\(shrunk)\" href=\"\(link)\" title=\"Open in Quick Look\">"
                 + img + " alt=\"Video\"><span class=\"play\" aria-hidden=\"true\">▶</span></a>")
         }
         let alt = esc(image.plainText)
         let title = image.title.map { " title=\"\(esc($0))\"" } ?? ""
-        return InlineHTML("<a class=\"media\" href=\"\(link)\">" + img + " alt=\"\(alt)\"\(title)></a>")
+        return InlineHTML("<a class=\"media\(shrunk)\" href=\"\(link)\">" + img + " alt=\"\(alt)\"\(title)></a>")
     }
 
     private static let playIcon = #"<svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="14" fill="currentColor"/>"#

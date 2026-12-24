@@ -146,9 +146,9 @@ final class ImageTextView: NSTextView {
     var onMedia: (([DroppedMedia]) -> [String])?
     var onCaretButton: (() -> Void)?
 
-    /// The text sits in a centred column as wide as the feed's (`max-width: 640px`,
+    /// The text sits in a centred column as wide as the feed's (`max-width: 600px`,
     /// 28 px side padding), with the "+" in the margin to its left.
-    static let columnWidth: CGFloat = 640
+    static let columnWidth = CGFloat(MarkdownRenderer.columnWidth)
     static let sideMargin: CGFloat = 28
 
     // Photo/video links (see EditorMediaPreview.swift).
@@ -240,7 +240,7 @@ final class ImageTextView: NSTextView {
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        // Centre a column like the feed's: 640 wide, or the width less 28 a side.
+        // Centre a column like the feed's: 600 wide, or the width less 28 a side.
         let padding = textContainer?.lineFragmentPadding ?? 0
         let column = min(Self.columnWidth, max(newSize.width - 2 * Self.sideMargin, 120))
         let inset = max((newSize.width - column) / 2 - padding, 0)

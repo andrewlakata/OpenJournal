@@ -138,7 +138,7 @@ struct EditorView: View {
                 formatBar
                     .padding(.top, 6)
             }
-            // Same column as the feed: 640 wide, 28 a side, centred.
+            // Same column as the feed: 600 wide, 28 a side, centred.
             .frame(maxWidth: ImageTextView.columnWidth)
             .padding(.horizontal, ImageTextView.sideMargin)
             .padding(.top, 32)      // title 40 pt from the top, as on a post page

@@ -29,7 +29,7 @@ import SwiftUI
                     store.open(root: settings.rootURL)
                 }
         }
-        .defaultSize(width: 1100, height: 760)
+        .defaultSize(width: 1024, height: 760)   // the first time; after that macOS remembers the window's size
         .commands {
             JournalCommands(settings: settings, store: store, feed: feed)
             CommandGroup(after: .appInfo) {

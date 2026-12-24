@@ -86,8 +86,25 @@ final class LocalFileSchemeHandler: NSObject, WKURLSchemeHandler {
             } catch {
                 result = .failure(error)
             }
+            // It may have been laid out before its size was known: set the real one just before it shows.
+            if let size = MediaCache.displaySize(of: file) {
+                await Self.resize(reqURL, to: size, in: webView)
+            }
             await self?.deliver(result, to: task, id: id, token: token, url: reqURL)
         }
+    }
+
+    /// Gives a photo or video on the page its real size. (Page scripts are off, but
+    /// the app can still run its own.)
+    private static func resize(_ url: URL, to size: CGSize, in webView: WKWebView) {
+        guard let src = try? String(decoding: JSONEncoder().encode(url.absoluteString), as: UTF8.self) else { return }
+        let box = MarkdownRenderer.mediaBox(size)
+        webView.evaluateJavaScript("""
+            for (const i of document.images) if (i.src === \(src)) {
+              i.width = \(box.width); i.height = \(box.height);
+              i.closest('a.media')?.classList.toggle('shrunk', \(box.shrunk));
+            }
+            """, completionHandler: nil)
     }
 
     /// Answers a request on the main thread, unless WebKit stopped it meanwhile.
